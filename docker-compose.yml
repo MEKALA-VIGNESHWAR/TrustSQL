@@ -1,0 +1,83 @@
+services:
+  postgres-app:
+    image: postgres:16-alpine
+    container_name: trustsql-postgres-app
+    environment:
+      POSTGRES_DB: trustsql_app
+      POSTGRES_USER: trustsql
+      POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD:-trustsql_app_dev}
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_app_data:/var/lib/postgresql/data
+      - ./backend/app/db/init_app_schema.sql:/docker-entrypoint-initdb.d/01_init_app_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U trustsql -d trustsql_app"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  postgres-demo:
+    image: postgres:16-alpine
+    container_name: trustsql-postgres-demo
+    environment:
+      POSTGRES_DB: demo_shop
+      POSTGRES_USER: demo_admin
+      POSTGRES_PASSWORD: ${POSTGRES_DEMO_PASSWORD:-demo_admin_dev}
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_demo_data:/var/lib/postgresql/data
+      - ./data/demo_shop/init_ro_role.sql:/docker-entrypoint-initdb.d/01_init_ro_role.sql:ro
+      - ./data/demo_shop/schema.sql:/docker-entrypoint-initdb.d/02_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo_admin -d demo_shop"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: trustsql-backend
+    environment:
+      APP_DB_URL: ${APP_DB_URL:-postgresql+psycopg://trustsql:trustsql_app_dev@postgres-app:5432/trustsql_app}
+      TARGET_DB_URL: ${TARGET_DB_URL:-postgresql+psycopg://demo_ro:demo_ro_dev@postgres-demo:5432/demo_shop}
+      LLM_PROVIDER: ${LLM_PROVIDER:-anthropic}
+      LLM_MODEL: ${LLM_MODEL:-claude-3-5-sonnet-20241022}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      OLLAMA_URL: ${OLLAMA_URL:-http://localhost:11434}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-all-MiniLM-L6-v2}
+      NUM_CANDIDATES: ${NUM_CANDIDATES:-3}
+      QUERY_TIMEOUT_S: ${QUERY_TIMEOUT_S:-10}
+      ROW_LIMIT: ${ROW_LIMIT:-1000}
+      COST_THRESHOLD: ${COST_THRESHOLD:-100000}
+      CONFIDENCE_ABSTAIN: ${CONFIDENCE_ABSTAIN:-0.35}
+      CACHE_TTL_S: ${CACHE_TTL_S:-3600}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres-app:
+        condition: service_healthy
+      postgres-demo:
+        condition: service_healthy
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: trustsql-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  postgres_app_data:
+  postgres_demo_data:

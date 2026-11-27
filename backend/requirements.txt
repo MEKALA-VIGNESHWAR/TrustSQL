@@ -3,6 +3,10 @@ fastapi==0.165.0
 uvicorn==0.54.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
+psycopg[binary]==3.3.9
+
+# Data & seeding
+Faker==40.63.0
 
 # Dev & test dependencies
 pytest==9.2.0
