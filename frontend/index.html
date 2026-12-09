@@ -3,7 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>TrustSQL</title>
+    <title>TrustSQL — Business Intelligence Copilot</title>
+    <script>
+      (function () {
+        try {
+          var m = localStorage.getItem("trustsql-theme");
+          var d =
+            m === "dark" ||
+            ((!m || m === "system") &&
+              window.matchMedia &&
+              window.matchMedia("(prefers-color-scheme: dark)").matches);
+          if (d) document.documentElement.classList.add("dark");
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

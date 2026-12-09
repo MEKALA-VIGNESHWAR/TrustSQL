@@ -1,0 +1,91 @@
+@font-face {
+  font-family: "Inter Variable";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+    format("woff2-variations");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+
+:root {
+  color-scheme: light;
+
+  --bg: #f7f8fb;
+  --surface: #ffffff;
+  --surface-2: #f1f4f9;
+  --border: #e3e8f0;
+  --text: #0f172a;
+  --text-muted: #5b6578;
+
+  --primary: #4f46e5;
+  --primary-hover: #4338ca;
+  --primary-soft: #eef0ff;
+  --on-primary: #ffffff;
+  --accent: #0d9488;
+
+  --success: #15803d;
+  --success-soft: #ecfdf3;
+  --warning: #b45309;
+  --warning-soft: #fff7e6;
+  --danger: #b91c1c;
+  --danger-soft: #fef0f0;
+  --info: #0369a1;
+  --info-soft: #eaf6fd;
+
+  /* Chart palette (ordered) */
+  --chart-1: #4f46e5;
+  --chart-2: #0d9488;
+  --chart-3: #f59e0b;
+  --chart-4: #e11d48;
+  --chart-5: #0284c7;
+  --chart-6: #7c3aed;
+  --chart-7: #65a30d;
+  --chart-8: #64748b;
+
+  --shadow-drawer: 0 8px 24px rgb(15 23 42 / 0.12);
+
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-composer: 16px;
+}
+
+.dark {
+  color-scheme: dark;
+
+  --bg: #0b1020;
+  --surface: #121829;
+  --surface-2: #1a2238;
+  --border: #27314a;
+  --text: #e8ecf5;
+  --text-muted: #a5afc4;
+
+  --primary: #8b93ff;
+  --primary-hover: #a5abff;
+  --primary-soft: #1e2347;
+  --on-primary: #0b1020;
+  --accent: #2dd4bf;
+
+  --success: #4ade80;
+  --success-soft: #0f2a1c;
+  --warning: #fbbf24;
+  --warning-soft: #2d2208;
+  --danger: #f87171;
+  --danger-soft: #2e1417;
+  --info: #38bdf8;
+  --info-soft: #0e2433;
+
+  /* Chart palette (~15% lightened for dark mode) */
+  --chart-1: #726bff;
+  --chart-2: #2dd4bf;
+  --chart-3: #fbbf24;
+  --chart-4: #fb7185;
+  --chart-5: #38bdf8;
+  --chart-6: #a78bfa;
+  --chart-7: #84cc16;
+  --chart-8: #94a3b8;
+
+  --shadow-drawer: none;
+}

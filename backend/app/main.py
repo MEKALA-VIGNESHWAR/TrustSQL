@@ -1,39 +1,186 @@
 """FastAPI application entry point for TrustSQL."""
 
-from fastapi import FastAPI, Request, status
+import logging
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+from fastapi import FastAPI, Request, Response, status
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from slowapi.errors import RateLimitExceeded
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.auth import router as auth_router
+from app.api.deps import limiter
 from app.api.health import router as health_router
-from app.config import get_settings
+from app.api.schema import router as schema_router
+from app.api.semantic import router as semantic_router
+from app.api.sources import router as sources_router
+from app.api.uploads import router as uploads_router
+from app.api.workspaces import router as workspaces_router
+from app.config import Settings, get_settings
+from app.core.embeddings import preload_embedder_async
+from app.core.errors import AppError
+from app.core.logging import configure_logging, request_id_ctx
 from app.schemas.health import ErrorResponse
 
+logger = logging.getLogger("trustsql.api")
 
-def create_app() -> FastAPI:
+
+def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
-    settings = get_settings()
+    cfg = settings or get_settings()
+    configure_logging(cfg.log_level)
+
+    is_prod = cfg.app_env == "production"
+
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        """Preload embedding model off the event loop when enabled."""
+        if cfg.retrieval_preload_embeddings:
+            await preload_embedder_async(cfg.embedding_model)
+        yield
+
     application = FastAPI(
         title="TrustSQL API",
-        version=settings.app_version,
+        version=cfg.app_version,
+        lifespan=lifespan,
+        docs_url=None if is_prod else "/docs",
+        redoc_url=None if is_prod else "/redoc",
+        openapi_url=None if is_prod else "/openapi.json",
     )
+
+    if settings is not None:
+        application.dependency_overrides[get_settings] = lambda: cfg
+
+    application.state.limiter = limiter
 
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.get_cors_origins_list(),
+        allow_origins=cfg.get_cors_origins_list(),
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
     )
 
+    @application.middleware("http")
+    async def request_id_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Bind a request_id per request, log completion, and attach X-Request-ID."""
+        incoming_id = request.headers.get("X-Request-ID", "").strip()
+        req_id = incoming_id[:64] if incoming_id else uuid4().hex[:16]
+        request.state.request_id = req_id
+        token = request_id_ctx.set(req_id)
+        start = time.perf_counter()
+        try:
+            response = await call_next(request)
+            response.headers["X-Request-ID"] = req_id
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            logger.info(
+                "Request completed",
+                extra={
+                    "method": request.method,
+                    "path": request.url.path,
+                    "status_code": response.status_code,
+                    "duration_ms": duration_ms,
+                },
+            )
+            return response
+        finally:
+            request_id_ctx.reset(token)
+
+    def _get_req_id(request: Request) -> str:
+        """Resolve request_id from contextvar or request.state."""
+        return request_id_ctx.get("") or str(getattr(request.state, "request_id", ""))
+
+    @application.exception_handler(AppError)
+    async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
+        """Handle domain AppError with structured JSON and request_id."""
+        req_id = _get_req_id(request)
+        logger.warning(
+            "Application error: %s",
+            exc.message,
+            extra={"code": exc.code, "status_code": exc.status_code},
+        )
+        payload = ErrorResponse(
+            code=exc.code,
+            message=exc.message,
+            request_id=req_id,
+        )
+        return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
+
+    @application.exception_handler(StarletteHTTPException)
+    async def http_exception_handler(
+        request: Request, exc: StarletteHTTPException
+    ) -> JSONResponse:
+        """Normalize HTTPException into ErrorResponse."""
+        req_id = _get_req_id(request)
+        payload = ErrorResponse(
+            code=f"HTTP_{exc.status_code}",
+            message=str(exc.detail),
+            request_id=req_id,
+        )
+        return JSONResponse(status_code=exc.status_code, content=payload.model_dump())
+
+    @application.exception_handler(RequestValidationError)
+    async def validation_exception_handler(
+        request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        """Normalize request validation errors without exposing internal details."""
+        del exc
+        req_id = _get_req_id(request)
+        payload = ErrorResponse(
+            code="VALIDATION_ERROR",
+            message="Request validation failed.",
+            request_id=req_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content=payload.model_dump(),
+        )
+
+    @application.exception_handler(RateLimitExceeded)
+    async def rate_limit_handler(
+        request: Request, exc: RateLimitExceeded
+    ) -> JSONResponse:
+        """Return structured 429 ErrorResponse when rate limit is exceeded."""
+        del exc
+        req_id = _get_req_id(request)
+        payload = ErrorResponse(
+            code="RATE_LIMITED",
+            message="Too many requests. Please try again later.",
+            request_id=req_id,
+        )
+        return JSONResponse(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            content=payload.model_dump(),
+        )
+
     @application.exception_handler(Exception)
     async def unhandled_exception_handler(
         request: Request, exc: Exception
     ) -> JSONResponse:
-        """Return a structured error response without exposing stack traces."""
-        del request, exc
+        """Log unexpected errors and return a safe structured 500 response."""
+        req_id = _get_req_id(request)
+        token = request_id_ctx.set(req_id)
+        try:
+            logger.exception(
+                "Unhandled exception on %s %s: %s",
+                request.method,
+                request.url.path,
+                exc,
+            )
+        finally:
+            request_id_ctx.reset(token)
         payload = ErrorResponse(
             code="INTERNAL_ERROR",
             message="An unexpected internal error occurred.",
+            request_id=req_id,
         )
         return JSONResponse(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -41,6 +188,12 @@ def create_app() -> FastAPI:
         )
 
     application.include_router(health_router, prefix="/api")
+    application.include_router(auth_router, prefix="/api")
+    application.include_router(workspaces_router, prefix="/api")
+    application.include_router(sources_router, prefix="/api")
+    application.include_router(schema_router, prefix="/api")
+    application.include_router(semantic_router, prefix="/api")
+    application.include_router(uploads_router, prefix="/api")
     return application
 
 

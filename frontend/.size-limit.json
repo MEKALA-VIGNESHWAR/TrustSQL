@@ -1,0 +1,39 @@
+[
+  {
+    "name": "First-load JS (index + react + query)",
+    "path": [
+      "dist/assets/index-*.js",
+      "dist/assets/react-*.js",
+      "dist/assets/query-*.js"
+    ],
+    "gzip": true,
+    "limit": "170 kB"
+  },
+  {
+    "name": "All route page chunks combined",
+    "path": "dist/assets/*Page-*.js",
+    "gzip": true,
+    "limit": "80 kB"
+  },
+  {
+    "name": "Charts chunk (lazy)",
+    "path": [
+      "dist/assets/charts-*.js",
+      "dist/assets/ChartPanel-*.js"
+    ],
+    "gzip": true,
+    "limit": "120 kB"
+  },
+  {
+    "name": "SQL viewer chunk (lazy)",
+    "path": "dist/assets/SqlViewer-*.js",
+    "gzip": true,
+    "limit": "100 kB"
+  },
+  {
+    "name": "Inter Variable latin woff2 (raw)",
+    "path": "dist/assets/inter-latin-wght-normal-*.woff2",
+    "gzip": false,
+    "limit": "50 kB"
+  }
+]

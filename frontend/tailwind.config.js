@@ -4,33 +4,119 @@ export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
+      fontFamily: {
+        sans: [
+          '"Inter Variable"',
+          "system-ui",
+          "-apple-system",
+          '"Segoe UI"',
+          "Roboto",
+          '"Noto Sans Telugu"',
+          '"Noto Sans Devanagari"',
+          "sans-serif",
+        ],
+        mono: [
+          '"JetBrains Mono"',
+          "ui-monospace",
+          "SFMono-Regular",
+          "monospace",
+        ],
+      },
+      fontSize: {
+        caption: ["12px", { lineHeight: "16px" }],
+        small: ["13px", { lineHeight: "20px" }],
+        body: ["14px", { lineHeight: "22px" }],
+        lead: ["16px", { lineHeight: "24px" }],
+        h3: ["18px", { lineHeight: "26px" }],
+        h2: ["22px", { lineHeight: "30px" }],
+        h1: ["28px", { lineHeight: "36px" }],
+        kpi: ["36px", { lineHeight: "40px", letterSpacing: "-0.02em" }],
+      },
       colors: {
-        border: "hsl(var(--border))",
-        input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
+        /* Exact design tokens */
+        bg: "var(--bg)",
+        surface: "var(--surface)",
+        "surface-2": "var(--surface-2)",
+        border: "var(--border)",
+        text: "var(--text)",
+        "text-muted": "var(--text-muted)",
         primary: {
-          DEFAULT: "hsl(var(--primary))",
-          foreground: "hsl(var(--primary-foreground))",
+          DEFAULT: "var(--primary)",
+          hover: "var(--primary-hover)",
+          soft: "var(--primary-soft)",
+          foreground: "var(--on-primary)",
+        },
+        "on-primary": "var(--on-primary)",
+        accent: {
+          DEFAULT: "var(--accent)",
+          foreground: "var(--on-primary)",
+        },
+        success: {
+          DEFAULT: "var(--success)",
+          soft: "var(--success-soft)",
+        },
+        warning: {
+          DEFAULT: "var(--warning)",
+          soft: "var(--warning-soft)",
+        },
+        danger: {
+          DEFAULT: "var(--danger)",
+          soft: "var(--danger-soft)",
+        },
+        info: {
+          DEFAULT: "var(--info)",
+          soft: "var(--info-soft)",
+        },
+
+        /* Compatibility bridge for existing components until U2/U3 */
+        input: "var(--border)",
+        ring: "var(--primary)",
+        background: "var(--bg)",
+        foreground: "var(--text)",
+        canvas: "var(--bg)",
+        card: {
+          DEFAULT: "var(--surface)",
+          foreground: "var(--text)",
+        },
+        elevated: {
+          DEFAULT: "var(--surface)",
         },
         secondary: {
-          DEFAULT: "hsl(var(--secondary))",
-          foreground: "hsl(var(--secondary-foreground))",
+          DEFAULT: "var(--surface-2)",
+          foreground: "var(--text)",
         },
         muted: {
-          DEFAULT: "hsl(var(--muted))",
-          foreground: "hsl(var(--muted-foreground))",
+          DEFAULT: "var(--surface-2)",
+          foreground: "var(--text-muted)",
         },
-        card: {
-          DEFAULT: "hsl(var(--card))",
-          foreground: "hsl(var(--card-foreground))",
+        forest: {
+          DEFAULT: "hsl(var(--forest))",
+          hover: "hsl(var(--forest-hover))",
+          foreground: "hsl(var(--forest-foreground))",
+        },
+        mint: {
+          DEFAULT: "var(--accent)",
+          pale: "var(--primary-soft)",
         },
       },
       borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        sm: "8px",
+        md: "8px",
+        lg: "12px",
+        xl: "16px",
+        full: "9999px",
+      },
+      boxShadow: {
+        card: "none",
+        elevated: "none",
+        drawer: "var(--shadow-drawer)",
+      },
+      transitionDuration: {
+        fast: "120ms",
+        normal: "180ms",
+      },
+      spacing: {
+        rail: "var(--rail-width)",
       },
     },
   },

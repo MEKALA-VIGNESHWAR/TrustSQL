@@ -1,46 +1,130 @@
+@import "./tokens.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 @layer base {
+  /* Compatibility bridge for existing shell components until U2/U3 migration */
   :root {
-    --background: 0 0% 100%;
-    --foreground: 222.2 84% 4.9%;
+    --background: 225 33% 98%;
+    --foreground: 222 47% 11%;
     --card: 0 0% 100%;
-    --card-foreground: 222.2 84% 4.9%;
-    --primary: 238.7 83.5% 66.7%;
-    --primary-foreground: 210 40% 98%;
-    --secondary: 210 40% 96.1%;
-    --secondary-foreground: 222.2 47.4% 11.2%;
-    --muted: 210 40% 96.1%;
-    --muted-foreground: 215.4 16.3% 46.9%;
-    --border: 214.3 31.8% 91.4%;
-    --input: 214.3 31.8% 91.4%;
-    --ring: 238.7 83.5% 66.7%;
+    --card-foreground: 222 47% 11%;
+    --elevated: 0 0% 100%;
+    --canvas: 225 33% 98%;
+
+    --forest: 222 47% 11%;
+    --forest-hover: 222 39% 16%;
+    --forest-foreground: 225 33% 98%;
+
+    --primary-foreground: 0 0% 100%;
+
+    --mint: 175 84% 32%;
+    --mint-pale: 235 100% 97%;
+
+    --secondary: 218 38% 96%;
+    --secondary-foreground: 222 47% 11%;
+    --muted: 218 38% 96%;
+    --muted-foreground: 219 14% 41%;
+
+    --input: 217 32% 91%;
+    --ring: 243 75% 59%;
+
     --radius: 0.5rem;
+    --radius-sm: 0.5rem;
+    --radius-lg: 0.75rem;
+
+    --rail-width: 64px;
+    --rail-width-expanded: 232px;
   }
 
   .dark {
-    --background: 222.2 84% 4.9%;
-    --foreground: 210 40% 98%;
-    --card: 222.2 84% 6.9%;
-    --card-foreground: 210 40% 98%;
-    --primary: 238.7 83.5% 66.7%;
-    --primary-foreground: 222.2 47.4% 11.2%;
-    --secondary: 217.2 32.6% 17.5%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217.2 32.6% 17.5%;
-    --muted-foreground: 215 20.2% 65.1%;
-    --border: 217.2 32.6% 17.5%;
-    --input: 217.2 32.6% 17.5%;
-    --ring: 238.7 83.5% 66.7%;
+    --background: 226 49% 8%;
+    --foreground: 222 40% 94%;
+    --card: 224 39% 12%;
+    --card-foreground: 222 40% 94%;
+    --elevated: 224 36% 16%;
+    --canvas: 226 49% 8%;
+
+    --forest: 224 39% 12%;
+    --forest-hover: 224 36% 16%;
+    --forest-foreground: 222 40% 94%;
+
+    --primary-foreground: 226 49% 8%;
+
+    --mint: 172 66% 50%;
+    --mint-pale: 233 40% 20%;
+
+    --secondary: 224 36% 16%;
+    --secondary-foreground: 222 40% 94%;
+    --muted: 224 36% 16%;
+    --muted-foreground: 220 20% 71%;
+
+    --input: 223 31% 22%;
+    --ring: 236 100% 77%;
   }
 
   * {
-    @apply border-border;
+    border-color: var(--border);
   }
 
   body {
-    @apply bg-background text-foreground antialiased;
+    background-color: var(--bg);
+    color: var(--text);
+    font-family: "Inter Variable", system-ui, -apple-system, "Segoe UI", Roboto,
+      "Noto Sans Telugu", "Noto Sans Devanagari", sans-serif;
+    font-size: 14px;
+    line-height: 22px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@layer utilities {
+  .text-kpi {
+    font-size: 36px;
+    line-height: 40px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 5px;
+    height: 5px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: var(--border);
+    border-radius: 999px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .animate-pulse,
+  .animate-spin {
+    animation: none !important;
   }
 }

@@ -4,11 +4,28 @@ uvicorn==0.54.0
 pydantic==2.14.4
 pydantic-settings==2.16.3
 psycopg[binary]==3.3.9
+sqlalchemy==2.0.58
+alembic==1.20.1
+argon2-cffi==25.1.0
+PyJWT==2.15.1
+slowapi==0.1.10
+cryptography==51.0.1
+pandas==3.1.2
+openpyxl==3.1.5
+python-multipart==0.0.34
+chromadb==1.5.9
+sentence-transformers==6.3.0
+networkx==3.7
+sqlglot==30.38.0
+anthropic==2.18.0
+tenacity==9.2.1
 
 # Data & seeding
 Faker==40.63.0
 
 # Dev & test dependencies
 pytest==9.2.0
+pytest-cov==7.1.0
 httpx==0.29.0
 ruff==0.17.6
+mypy==2.4.1
