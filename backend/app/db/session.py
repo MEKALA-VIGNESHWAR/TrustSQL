@@ -63,3 +63,20 @@ def check_vector_store_ready(persist_dir: str) -> bool:
         return path.is_dir()
     except OSError:
         return False
+
+
+def check_migrations_current(db_url: str) -> bool:
+    """Return True iff the database Alembic revision matches the script head."""
+    from alembic.config import Config
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+
+    alembic_ini = Path(__file__).resolve().parents[2] / "alembic.ini"
+    cfg = Config(str(alembic_ini))
+    script = ScriptDirectory.from_config(cfg)
+    heads = set(script.get_heads())
+    engine = get_engine(db_url)
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(conn)
+        current = set(ctx.get_current_heads())
+    return bool(heads) and current == heads

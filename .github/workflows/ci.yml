@@ -9,6 +9,20 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres-app:
+        image: postgres:16.6-alpine
+        env:
+          POSTGRES_DB: trustsql_app
+          POSTGRES_USER: trustsql
+          POSTGRES_PASSWORD: trustsql_ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U trustsql -d trustsql_app"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -18,11 +32,32 @@ jobs:
           cache-dependency-path: backend/requirements.txt
       - name: Install backend dependencies
         run: pip install -r backend/requirements.txt
-      - name: Lint backend and seed script
-        run: ruff check backend/app backend/tests data/demo_shop/seed.py
-      - name: Run backend tests
+      - name: Lint backend, eval, and seed script
         working-directory: backend
-        run: pytest -v
+        run: ruff check app tests scripts ../eval ../data/demo_shop/seed.py
+      - name: Typecheck backend
+        working-directory: backend
+        run: mypy app
+      - name: Static security scan (bandit)
+        working-directory: backend
+        run: bandit -r app -ll
+      - name: Dependency vulnerability audit (pip-audit)
+        working-directory: backend
+        run: pip-audit -r requirements.txt
+      - name: Secret scan (block leaked keys)
+        run: |
+          if grep -rnE "sk-ant-[A-Za-z0-9_-]{10,}|BEGIN RSA PRIVATE KEY" backend/app backend/tests eval data; then
+            echo "Potential secret detected!"
+            exit 1
+          fi
+      - name: Run backend tests & adversarial suite
+        working-directory: backend
+        env:
+          APP_ENV: test
+          APP_DB_URL: postgresql+psycopg://trustsql:trustsql_ci_password@localhost:5432/trustsql_app
+        run: |
+          alembic upgrade head
+          pytest -v
 
   frontend:
     runs-on: ubuntu-latest
@@ -51,5 +86,5 @@ jobs:
     needs: [backend, frontend]
     steps:
       - uses: actions/checkout@v4
-      - name: Build Docker Compose images
-        run: docker compose build
+      - name: Build production Docker Compose images
+        run: docker compose -f docker-compose.prod.yml build

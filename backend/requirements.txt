@@ -23,9 +23,12 @@ tenacity==9.2.1
 # Data & seeding
 Faker==40.63.0
 
-# Dev & test dependencies
+# Dev, eval & security dependencies
 pytest==9.2.0
 pytest-cov==7.1.0
 httpx==0.29.0
 ruff==0.17.6
 mypy==2.4.1
+matplotlib==3.11.2
+bandit==1.9.4
+pip-audit==2.10.1

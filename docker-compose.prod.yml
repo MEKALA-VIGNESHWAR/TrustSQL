@@ -1,0 +1,111 @@
+services:
+  postgres-app:
+    image: postgres:16.6-alpine
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      POSTGRES_DB: ${POSTGRES_APP_DB:-trustsql_app}
+      POSTGRES_USER: ${POSTGRES_APP_USER:-trustsql}
+      POSTGRES_PASSWORD: ${POSTGRES_APP_PASSWORD}
+    volumes:
+      - postgres_app_data:/var/lib/postgresql/data
+      - ./backend/app/db/init_app_schema.sql:/docker-entrypoint-initdb.d/01_init_app_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_APP_USER:-trustsql} -d ${POSTGRES_APP_DB:-trustsql_app}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "1.0"
+          memory: 1G
+
+  postgres-demo:
+    image: postgres:16.6-alpine
+    profiles: ["demo"]
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    environment:
+      POSTGRES_DB: demo_shop
+      POSTGRES_USER: demo_admin
+      POSTGRES_PASSWORD: ${POSTGRES_DEMO_PASSWORD}
+    volumes:
+      - postgres_demo_data:/var/lib/postgresql/data
+      - ./data/demo_shop/init_ro_role.sql:/docker-entrypoint-initdb.d/01_init_ro_role.sql:ro
+      - ./data/demo_shop/schema.sql:/docker-entrypoint-initdb.d/02_schema.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo_admin -d demo_shop"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 512M
+
+  migrate:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    env_file:
+      - .env.production
+    command: ["alembic", "upgrade", "head"]
+    depends_on:
+      postgres-app:
+        condition: service_healthy
+    restart: "no"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env.production
+    volumes:
+      - trustsql_data:/app/data
+    depends_on:
+      postgres-app:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/ready"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    deploy:
+      resources:
+        limits:
+          cpus: "2.0"
+          memory: 2G
+
+  caddy:
+    image: caddy:2.8.4-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
+volumes:
+  postgres_app_data:
+  postgres_demo_data:
+  trustsql_data:
+  caddy_data:
+  caddy_config:

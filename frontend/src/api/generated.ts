@@ -44,6 +44,330 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask Question
+         * @description Run the TrustSQL Ask pipeline for a plain-English business question.
+         */
+        post: operations["ask_question_api_ask_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ask/clarify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Clarify Question
+         * @description Submit a clarification answer and resume the query without re-triggering clarification.
+         */
+        post: operations["clarify_question_api_ask_clarify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ask/{query_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Ask State
+         * @description Polling fallback returning persisted query state and final AskResponse.
+         */
+        get: operations["get_ask_state_api_ask__query_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ask/{query_id}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Ask Events
+         * @description Stream SSE stage events for an Ask query until it reaches a terminal state.
+         */
+        get: operations["stream_ask_events_api_ask__query_id__events_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ask/{query_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Ask Query
+         * @description Mark an in-flight query as cancelled.
+         */
+        post: operations["cancel_ask_query_api_ask__query_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feedback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Feedback
+         * @description Submit thumbs up/down feedback and optional corrected SQL (not yet verified).
+         */
+        post: operations["submit_feedback_api_feedback_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/feedback/{feedback_id}/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify Feedback
+         * @description Explicitly verify feedback SQL and promote it to workspace-scoped verified_examples.
+         */
+        post: operations["verify_feedback_api_feedback__feedback_id__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get History
+         * @description Return paginated query history scoped to a workspace with optional filters.
+         */
+        get: operations["get_history_api_history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pins": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Pins
+         * @description List pinned queries for a workspace.
+         */
+        get: operations["list_pins_api_pins_get"];
+        put?: never;
+        /**
+         * Create Pin
+         * @description Create a pinned query after validating its SQL.
+         */
+        post: operations["create_pin_api_pins_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/pins/{pin_id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Pin
+         * @description Re-validate and safely re-execute a pinned query on every refresh.
+         */
+        post: operations["refresh_pin_api_pins__pin_id__refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights/generate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generate Insights
+         * @description Generate deterministic insights (behind insights_enabled feature flag).
+         */
+        post: operations["generate_insights_api_insights_generate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Insights
+         * @description List persisted insights for a workspace.
+         */
+        get: operations["list_insights_api_insights_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Usage
+         * @description Return daily question quota and LLM budget usage for a workspace.
+         */
+        get: operations["get_usage_api_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/eval/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start Eval Run
+         * @description Start an evaluation run as a persisted background job.
+         */
+        post: operations["start_eval_run_api_eval_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/eval/runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Eval Runs
+         * @description List evaluation runs for a workspace.
+         */
+        get: operations["list_eval_runs_api_eval_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/eval/runs/{run_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Eval Run
+         * @description Fetch a single evaluation run and its summary metrics.
+         */
+        get: operations["get_eval_run_api_eval_runs__run_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/auth/register": {
         parameters: {
             query?: never;
@@ -508,10 +832,176 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AskAnswerData
+         * @description Tabular query answer returned to the client.
+         */
+        AskAnswerData: {
+            /** Columns */
+            columns: string[];
+            /** Rows */
+            rows: {
+                [key: string]: unknown;
+            }[];
+            /** Row Count */
+            row_count: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /**
+         * AskClarification
+         * @description Clarification prompt when ambiguity materially changes the query.
+         */
+        AskClarification: {
+            /** Question Text */
+            question_text: string;
+            /** Options */
+            options?: components["schemas"]["ClarificationOption"][];
+            /** Default Option Id */
+            default_option_id?: string | null;
+        };
+        /**
+         * AskClarifyRequest
+         * @description Request payload for POST /api/ask/clarify.
+         */
+        AskClarifyRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Query Log Id */
+            query_log_id: string;
+            /** Selected Option Id */
+            selected_option_id?: string | null;
+            /** Free Text */
+            free_text?: string | null;
+            /**
+             * Use Default
+             * @default false
+             */
+            use_default: boolean;
+        };
+        /**
+         * AskConfidence
+         * @description Calibrated confidence score and tier label.
+         */
+        AskConfidence: {
+            /** Score */
+            score: number;
+            /**
+             * Label
+             * @enum {string}
+             */
+            label: "high" | "medium" | "low";
+        };
+        /**
+         * AskRequest
+         * @description Request payload for POST /api/ask.
+         */
+        AskRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Connection Id */
+            connection_id: string;
+            /** Question */
+            question: string;
+        };
+        /**
+         * AskResponse
+         * @description Response contract matching Plan §8.3 plus additive UI/reproducibility fields.
+         */
+        AskResponse: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "running" | "answered" | "needs_clarification" | "abstained" | "blocked" | "error";
+            /** Query Log Id */
+            query_log_id: string;
+            answer?: components["schemas"]["AskAnswerData"] | null;
+            /** Sql */
+            sql?: string | null;
+            /** Explanation */
+            explanation?: string[];
+            confidence?: components["schemas"]["AskConfidence"] | null;
+            /** Confidence Factors */
+            confidence_factors?: components["schemas"]["ConfidenceFactor"][];
+            /** Assumptions */
+            assumptions?: string[];
+            /** Tables Used */
+            tables_used?: string[];
+            clarification?: components["schemas"]["AskClarification"] | null;
+            /** Warnings */
+            warnings?: string[];
+            timing?: components["schemas"]["AskTiming"] | null;
+            /** Headline */
+            headline?: string | null;
+            /**
+             * Chart Hint
+             * @default table
+             * @enum {string}
+             */
+            chart_hint: "kpi" | "line" | "bar" | "table";
+            /** Lineage */
+            lineage?: {
+                [key: string]: unknown;
+            } | null;
+            /** Reproducibility */
+            reproducibility?: {
+                [key: string]: string;
+            } | null;
+            /** Current Stage */
+            current_stage?: string | null;
+            /** Blocked Reason Class */
+            blocked_reason_class?: string | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+        };
+        /**
+         * AskTiming
+         * @description Latency, token, and cost accounting for a query.
+         */
+        AskTiming: {
+            /** Latency Ms */
+            latency_ms: number;
+            /** Tokens */
+            tokens: number;
+            /** Cost Usd */
+            cost_usd: number;
+        };
         /** Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post */
         Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post: {
             /** File */
             file: string;
+        };
+        /**
+         * CancelResponse
+         * @description Response for POST /api/ask/{query_id}/cancel.
+         */
+        CancelResponse: {
+            /** Query Log Id */
+            query_log_id: string;
+            /** Status */
+            status: string;
+            /** Cancelled */
+            cancelled: boolean;
+        };
+        /**
+         * ClarificationOption
+         * @description Selectable clarification option presented to the user.
+         */
+        ClarificationOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Meaning */
+            meaning: string;
+            /** Example */
+            example?: string | null;
         };
         /**
          * ColumnProfile
@@ -532,6 +1022,18 @@ export interface components {
             unique_pct: number;
             /** Sample Values */
             sample_values?: string[];
+        };
+        /**
+         * ConfidenceFactor
+         * @description Individual feature contribution to confidence.
+         */
+        ConfidenceFactor: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: number;
+            /** Effect */
+            effect: string;
         };
         /**
          * DataSourceRegisterRequest
@@ -688,6 +1190,121 @@ export interface components {
             /** Summary */
             summary: string;
         };
+        /**
+         * EvalRunCreateRequest
+         * @description Request payload to start an evaluation run.
+         */
+        EvalRunCreateRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+            /**
+             * Name
+             * @default eval_run
+             */
+            name: string;
+            /**
+             * Dataset
+             * @default demo_shop
+             * @enum {string}
+             */
+            dataset: "demo_shop" | "bird_dev" | "spider_dev";
+            /**
+             * Config Key
+             * @default F
+             * @enum {string}
+             */
+            config_key: "A" | "B" | "C" | "D" | "E" | "F";
+            /** Split */
+            split?: ("dev" | "calibration" | "test") | null;
+        };
+        /**
+         * EvalRunResponse
+         * @description Persisted evaluation run status and summary metrics.
+         */
+        EvalRunResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Name */
+            name: string;
+            /** Dataset */
+            dataset: string;
+            /** Config Key */
+            config_key: string;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: {
+                [key: string]: unknown;
+            };
+            /** Report Paths */
+            report_paths?: {
+                [key: string]: string;
+            };
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at?: string | null;
+        };
+        /**
+         * FeedbackCreateRequest
+         * @description Submit thumbs up/down feedback and optional corrected SQL.
+         */
+        FeedbackCreateRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Query Log Id */
+            query_log_id: string;
+            /**
+             * Rating
+             * @enum {string}
+             */
+            rating: "up" | "down";
+            /** Corrected Sql */
+            corrected_sql?: string | null;
+            /**
+             * Comment
+             * @default
+             */
+            comment: string;
+        };
+        /**
+         * FeedbackResponse
+         * @description Feedback record returned by the API.
+         */
+        FeedbackResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Query Log Id */
+            query_log_id: string;
+            /** Rating */
+            rating: string;
+            /** Corrected Sql */
+            corrected_sql?: string | null;
+            /** Comment */
+            comment: string;
+            /** Verified */
+            verified: boolean;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * FeedbackVerifyRequest
+         * @description Explicitly verify a feedback correction so it becomes a verified example.
+         */
+        FeedbackVerifyRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
@@ -704,6 +1321,78 @@ export interface components {
             service: string;
             /** Version */
             version: string;
+        };
+        /**
+         * HistoryItem
+         * @description Summary item in paginated query history.
+         */
+        HistoryItem: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Question */
+            question: string;
+            /** Status */
+            status: string;
+            /** Final Sql */
+            final_sql?: string | null;
+            /** Confidence Score */
+            confidence_score?: number | null;
+            /** Confidence Label */
+            confidence_label?: string | null;
+            /** Latency Ms */
+            latency_ms: number;
+            /** Cost Usd */
+            cost_usd: number;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * HistoryResponse
+         * @description Paginated query history response.
+         */
+        HistoryResponse: {
+            /** Items */
+            items: components["schemas"]["HistoryItem"][];
+            /** Total */
+            total: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
+        };
+        /**
+         * InsightResponse
+         * @description Deterministic business insight with stored evidence SQL.
+         */
+        InsightResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Kind */
+            kind: string;
+            /** Title */
+            title: string;
+            /** Summary */
+            summary: string;
+            /** Metric Value */
+            metric_value?: number | null;
+            /** Evidence Sql */
+            evidence_sql: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * LoginRequest
@@ -754,6 +1443,51 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /**
+         * PinCreateRequest
+         * @description Pin a validated query as a dashboard KPI/card.
+         */
+        PinCreateRequest: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Query Log Id */
+            query_log_id?: string | null;
+            /** Title */
+            title: string;
+            /** Sql */
+            sql: string;
+        };
+        /**
+         * PinResponse
+         * @description Pinned query response including latest refreshed result.
+         */
+        PinResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Query Log Id */
+            query_log_id?: string | null;
+            /** Title */
+            title: string;
+            /** Sql */
+            sql: string;
+            /** Last Result */
+            last_result?: {
+                [key: string]: unknown;
+            };
+            /** Last Refreshed At */
+            last_refreshed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
         };
         /**
          * ReadinessChecks
@@ -1078,6 +1812,28 @@ export interface components {
             null_pct: number;
         };
         /**
+         * UsageResponse
+         * @description Daily workspace question quota and LLM budget usage.
+         */
+        UsageResponse: {
+            /** Workspace Id */
+            workspace_id: string;
+            /** Date Utc */
+            date_utc: string;
+            /** Questions Used */
+            questions_used: number;
+            /** Daily Question Quota */
+            daily_question_quota: number;
+            /** Llm Cost Usd */
+            llm_cost_usd: number;
+            /** Daily Llm Budget Usd */
+            daily_llm_budget_usd: number;
+            /** Quota Remaining */
+            quota_remaining: number;
+            /** Budget Remaining Usd */
+            budget_remaining_usd: number;
+        };
+        /**
          * UserResponse
          * @description Public user representation (never includes password_hash).
          */
@@ -1201,6 +1957,590 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadyResponse"];
+                };
+            };
+        };
+    };
+    ask_question_api_ask_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clarify_question_api_ask_clarify_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskClarifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_ask_state_api_ask__query_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_ask_events_api_ask__query_id__events_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_ask_query_api_ask__query_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CancelResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_feedback_api_feedback_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_feedback_api_feedback__feedback_id__verify_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                feedback_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FeedbackVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_api_history_get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+                status?: string | null;
+                source_id?: string | null;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_pins_api_pins_get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_pin_api_pins_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PinCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_pin_api_pins__pin_id__refresh_post: {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pin_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PinResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    generate_insights_api_insights_generate_post: {
+        parameters: {
+            query: {
+                workspace_id: string;
+                source_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_insights_api_insights_get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_usage_api_usage_get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UsageResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_eval_run_api_eval_run_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EvalRunCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_eval_runs_api_eval_runs_get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_eval_run_api_eval_runs__run_id__get: {
+        parameters: {
+            query: {
+                workspace_id: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

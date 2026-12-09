@@ -1,13 +1,10 @@
 """Semantic layer drafting, approval rules, synonym matching, YAML I/O, and metric testing."""
 
-import re
-
-import sqlglot
 import yaml  # type: ignore[import-untyped]
-from sqlglot import exp
-from sqlglot.errors import ParseError
 
 from app.core.errors import AppError
+from app.core.executor import execute_validated_query
+from app.core.validator import SQLDialect, validate_sql
 from app.db.adapters.base import DataAdapter
 from app.schemas.schema import RelationshipProfile, TableProfile
 from app.schemas.semantic import (
@@ -18,17 +15,6 @@ from app.schemas.semantic import (
     SemanticRelationshipDef,
 )
 
-_FORBIDDEN_EXP_TYPES: tuple[type[exp.Expression], ...] = (
-    exp.Insert,
-    exp.Update,
-    exp.Delete,
-    exp.Merge,
-    exp.Drop,
-    exp.Alter,
-    exp.Create,
-    exp.Command,
-)
-_FORBIDDEN_KEYWORDS = ("TRUNCATE", "GRANT", "REVOKE", "COPY")
 _NUMERIC_HINTS = ("int", "num", "dec", "float", "real", "double", "money")
 
 
@@ -147,33 +133,11 @@ def match_semantic_terms(
 
 
 def validate_metric_sql(sql: str, dialect: str = "postgresql") -> tuple[bool, str]:
-    """Validate that a metric SQL query is a single read-only SELECT without DDL/DML."""
-    stripped = sql.strip()
-    if not stripped:
-        return False, "SQL expression is empty."
-
-    upper_tokens = set(re.findall(r"\b[A-Z]+\b", stripped.upper()))
-    blocked_kw = upper_tokens & set(_FORBIDDEN_KEYWORDS)
-    if blocked_kw:
-        return False, f"Forbidden SQL keyword detected: {', '.join(sorted(blocked_kw))}."
-
-    sqlglot_dialect = "postgres" if dialect == "postgresql" else dialect
-    try:
-        statements = sqlglot.parse(stripped, read=sqlglot_dialect)
-    except ParseError as exc:
-        return False, f"SQL parse error: {exc}"
-
-    if len(statements) != 1 or statements[0] is None:
-        return False, "Only a single SQL statement is permitted."
-
-    tree = statements[0]
-    if not isinstance(tree, (exp.Select, exp.Union, exp.Subquery)):
-        return False, f"Only SELECT queries are allowed (got {type(tree).__name__})."
-
-    for node in tree.walk():
-        if isinstance(node, _FORBIDDEN_EXP_TYPES):
-            return False, f"Forbidden SQL AST node detected: {type(node).__name__}."
-
+    """Validate that a metric SQL query is a single read-only SELECT via the core validator."""
+    norm_dialect: SQLDialect = "sqlite" if dialect == "sqlite" else "postgresql"
+    result, _ = validate_sql(sql, dialect=norm_dialect, row_limit=1)
+    if not result.valid:
+        return False, "; ".join(result.errors)
     return True, "Valid read-only metric SQL."
 
 
@@ -195,18 +159,19 @@ def test_metric_expression(
         sql = f"SELECT ({expr}) AS metric_value LIMIT 1"
 
     dialect = adapter.get_dialect()
-    valid, reason = validate_metric_sql(sql, dialect=dialect)
-    if not valid:
-        return MetricTestResponse(valid=False, sql=sql, reason=reason)
+    validation, validated = validate_sql(sql, dialect=dialect, adapter=adapter, row_limit=1)
+    if not validation.valid or validated is None:
+        return MetricTestResponse(valid=False, sql=sql, reason="; ".join(validation.errors))
 
-    res = adapter.execute_readonly(sql, max_rows=1)
+    outcome = execute_validated_query(adapter, validated, row_limit=1)
+    res = outcome.result
     sample_val: str | None = None
     if res.rows:
         first_val = next(iter(res.rows[0].values()), None)
         sample_val = None if first_val is None else str(first_val)
     return MetricTestResponse(
         valid=True,
-        sql=sql,
+        sql=validated.sql,
         sample_value=sample_val,
         execution_ms=res.execution_ms,
         reason="Executed validated read-only metric query.",

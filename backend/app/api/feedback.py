@@ -1,0 +1,448 @@
+"""API endpoints for feedback, history, pins, deterministic insights, and usage metering."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.api.deps import get_current_user
+from app.api.sources import build_adapter
+from app.config import Settings, get_settings
+from app.core.crypto import decrypt_secret
+from app.core.errors import AppError
+from app.core.executor import execute_validated_query
+from app.core.insights import generate_deterministic_insights
+from app.core.usage import get_daily_usage
+from app.core.validator import validate_sql
+from app.db.models import (
+    AuditLog,
+    DataSource,
+    Feedback,
+    InsightRecord,
+    PinnedQuery,
+    QueryLog,
+    SchemaMetadata,
+    User,
+    VerifiedExample,
+    Workspace,
+)
+from app.db.session import get_db
+from app.schemas.engagement import (
+    FeedbackCreateRequest,
+    FeedbackResponse,
+    FeedbackVerifyRequest,
+    HistoryItem,
+    HistoryResponse,
+    InsightResponse,
+    PinCreateRequest,
+    PinResponse,
+    UsageResponse,
+)
+
+router = APIRouter(tags=["engagement"])
+
+
+def _require_workspace(db: Session, workspace_id: str, user: User) -> Workspace:
+    """Fetch workspace and enforce owner access."""
+    ws = db.get(Workspace, workspace_id)
+    if ws is None:
+        raise AppError(code="WORKSPACE_NOT_FOUND", message="Workspace not found.", status_code=404)
+    if ws.owner_id != user.id:
+        raise AppError(
+            code="WORKSPACE_FORBIDDEN",
+            message="You do not have access to this workspace.",
+            status_code=403,
+        )
+    return ws
+
+
+def _require_source(db: Session, workspace_id: str, source_id: str) -> DataSource:
+    """Fetch data source scoped to a workspace."""
+    src = db.scalar(
+        select(DataSource).where(
+            DataSource.id == source_id, DataSource.workspace_id == workspace_id
+        )
+    )
+    if src is None:
+        raise AppError(
+            code="SOURCE_NOT_FOUND",
+            message="Data source not found in this workspace.",
+            status_code=404,
+        )
+    return src
+
+
+def _to_pin_response(pin: PinnedQuery) -> PinResponse:
+    """Convert PinnedQuery ORM model to PinResponse."""
+    return PinResponse(
+        id=pin.id,
+        workspace_id=pin.workspace_id,
+        source_id=pin.source_id,
+        query_log_id=pin.query_log_id,
+        title=pin.title,
+        sql=pin.sql,
+        last_result=json.loads(pin.last_result_json or "{}"),
+        last_refreshed_at=pin.last_refreshed_at,
+        created_at=pin.created_at,
+    )
+
+
+@router.post("/feedback", response_model=FeedbackResponse)
+def submit_feedback(
+    payload: FeedbackCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FeedbackResponse:
+    """Submit thumbs up/down feedback and optional corrected SQL (not yet verified)."""
+    _require_workspace(db, payload.workspace_id, current_user)
+    qlog = db.scalar(
+        select(QueryLog).where(
+            QueryLog.id == payload.query_log_id,
+            QueryLog.workspace_id == payload.workspace_id,
+        )
+    )
+    if qlog is None:
+        raise AppError(code="QUERY_NOT_FOUND", message="Query log not found.", status_code=404)
+
+    fb = Feedback(
+        workspace_id=payload.workspace_id,
+        query_log_id=qlog.id,
+        rating=payload.rating,
+        corrected_sql=payload.corrected_sql.strip() if payload.corrected_sql else None,
+        comment=payload.comment,
+        verified=False,
+    )
+    db.add(fb)
+    db.add(
+        AuditLog(
+            workspace_id=payload.workspace_id,
+            actor=current_user.email,
+            action="feedback_submitted",
+            detail_json=json.dumps({"query_log_id": qlog.id, "rating": payload.rating}),
+        )
+    )
+    db.commit()
+    db.refresh(fb)
+    return FeedbackResponse(
+        id=fb.id,
+        workspace_id=fb.workspace_id,
+        query_log_id=fb.query_log_id,
+        rating=fb.rating,
+        corrected_sql=fb.corrected_sql,
+        comment=fb.comment,
+        verified=fb.verified,
+        created_at=fb.created_at,
+    )
+
+
+@router.post("/feedback/{feedback_id}/verify", response_model=FeedbackResponse)
+def verify_feedback(
+    feedback_id: str,
+    payload: FeedbackVerifyRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> FeedbackResponse:
+    """Explicitly verify feedback SQL and promote it to workspace-scoped verified_examples."""
+    _require_workspace(db, payload.workspace_id, current_user)
+    fb = db.scalar(
+        select(Feedback).where(
+            Feedback.id == feedback_id,
+            Feedback.workspace_id == payload.workspace_id,
+        )
+    )
+    if fb is None:
+        raise AppError(code="FEEDBACK_NOT_FOUND", message="Feedback not found.", status_code=404)
+    qlog = db.get(QueryLog, fb.query_log_id)
+    if qlog is None:
+        raise AppError(code="QUERY_NOT_FOUND", message="Query log not found.", status_code=404)
+
+    sql_to_verify = (fb.corrected_sql or qlog.final_sql or "").strip()
+    if not sql_to_verify:
+        raise AppError(
+            code="NO_SQL_TO_VERIFY",
+            message="Feedback has no SQL to verify.",
+            status_code=400,
+        )
+
+    src = _require_source(db, payload.workspace_id, qlog.source_id)
+    dialect = "sqlite" if src.dialect == "sqlite" else "postgresql"
+    vr, _ = validate_sql(sql_to_verify, dialect=dialect)  # type: ignore[arg-type]
+    if not vr.valid:
+        raise AppError(
+            code="INVALID_VERIFIED_SQL",
+            message="; ".join(vr.errors),
+            status_code=400,
+        )
+
+    fb.verified = True
+    db.add(fb)
+    db.add(
+        VerifiedExample(
+            workspace_id=payload.workspace_id,
+            source_id=qlog.source_id,
+            question=qlog.question,
+            sql=vr.sql,
+            origin="feedback",
+        )
+    )
+    db.commit()
+    db.refresh(fb)
+    return FeedbackResponse(
+        id=fb.id,
+        workspace_id=fb.workspace_id,
+        query_log_id=fb.query_log_id,
+        rating=fb.rating,
+        corrected_sql=fb.corrected_sql,
+        comment=fb.comment,
+        verified=fb.verified,
+        created_at=fb.created_at,
+    )
+
+
+@router.get("/history", response_model=HistoryResponse)
+def get_history(
+    workspace_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    status: str | None = None,
+    source_id: str | None = None,
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 20,
+) -> HistoryResponse:
+    """Return paginated query history scoped to a workspace with optional filters."""
+    _require_workspace(db, workspace_id, current_user)
+    filters = [QueryLog.workspace_id == workspace_id]
+    if status:
+        filters.append(QueryLog.status == status)
+    if source_id:
+        filters.append(QueryLog.source_id == source_id)
+
+    total = int(db.scalar(select(func.count(QueryLog.id)).where(*filters)) or 0)
+    rows = db.scalars(
+        select(QueryLog)
+        .where(*filters)
+        .order_by(QueryLog.created_at.desc())
+        .offset((page - 1) * page_size)
+        .limit(page_size)
+    ).all()
+    return HistoryResponse(
+        items=[
+            HistoryItem(
+                id=r.id,
+                workspace_id=r.workspace_id,
+                source_id=r.source_id,
+                question=r.question,
+                status=r.status,
+                final_sql=r.final_sql,
+                confidence_score=r.confidence_score,
+                confidence_label=r.confidence_label,
+                latency_ms=r.latency_ms,
+                cost_usd=r.cost_usd,
+                created_at=r.created_at,
+            )
+            for r in rows
+        ],
+        total=total,
+        page=page,
+        page_size=page_size,
+    )
+
+
+@router.post("/pins", response_model=PinResponse)
+def create_pin(
+    payload: PinCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> PinResponse:
+    """Create a pinned query after validating its SQL."""
+    _require_workspace(db, payload.workspace_id, current_user)
+    src = _require_source(db, payload.workspace_id, payload.source_id)
+    dialect = "sqlite" if src.dialect == "sqlite" else "postgresql"
+    vr, _ = validate_sql(payload.sql, dialect=dialect)  # type: ignore[arg-type]
+    if not vr.valid:
+        raise AppError(code="INVALID_PIN_SQL", message="; ".join(vr.errors), status_code=400)
+
+    pin = PinnedQuery(
+        workspace_id=payload.workspace_id,
+        source_id=payload.source_id,
+        query_log_id=payload.query_log_id,
+        title=payload.title,
+        sql=vr.sql,
+    )
+    db.add(pin)
+    db.commit()
+    db.refresh(pin)
+    return _to_pin_response(pin)
+
+
+@router.get("/pins", response_model=list[PinResponse])
+def list_pins(
+    workspace_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[PinResponse]:
+    """List pinned queries for a workspace."""
+    _require_workspace(db, workspace_id, current_user)
+    rows = db.scalars(
+        select(PinnedQuery)
+        .where(PinnedQuery.workspace_id == workspace_id)
+        .order_by(PinnedQuery.created_at.desc())
+    ).all()
+    return [_to_pin_response(r) for r in rows]
+
+
+@router.post("/pins/{pin_id}/refresh", response_model=PinResponse)
+def refresh_pin(
+    pin_id: str,
+    workspace_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+) -> PinResponse:
+    """Re-validate and safely re-execute a pinned query on every refresh."""
+    _require_workspace(db, workspace_id, current_user)
+    pin = db.scalar(
+        select(PinnedQuery).where(
+            PinnedQuery.id == pin_id, PinnedQuery.workspace_id == workspace_id
+        )
+    )
+    if pin is None:
+        raise AppError(code="PIN_NOT_FOUND", message="Pinned query not found.", status_code=404)
+
+    src = _require_source(db, workspace_id, pin.source_id)
+    dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    try:
+        dialect = adapter.get_dialect()
+        vr, vq = validate_sql(
+            pin.sql,
+            dialect=dialect,
+            adapter=adapter,
+            row_limit=settings.row_limit,
+            cost_threshold=settings.cost_threshold,
+        )
+        if not vr.valid or vq is None:
+            raise AppError(
+                code="PIN_VALIDATION_FAILED",
+                message="; ".join(vr.errors),
+                status_code=400,
+            )
+        outcome = execute_validated_query(
+            adapter, vq, timeout_s=settings.query_timeout_s, row_limit=settings.row_limit
+        )
+        pin.last_result_json = json.dumps(
+            {
+                "columns": outcome.result.columns,
+                "rows": outcome.result.rows,
+                "row_count": len(outcome.result.rows),
+                "truncated": outcome.result.truncated,
+            },
+            default=str,
+        )
+        pin.last_refreshed_at = datetime.now(UTC)
+        db.add(pin)
+        db.commit()
+        db.refresh(pin)
+        return _to_pin_response(pin)
+    finally:
+        adapter.close()
+
+
+@router.post("/insights/generate", response_model=list[InsightResponse])
+def generate_insights(
+    workspace_id: Annotated[str, Query(min_length=1)],
+    source_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[InsightResponse]:
+    """Generate deterministic insights (behind insights_enabled feature flag)."""
+    if not settings.insights_enabled:
+        raise AppError(
+            code="FEATURE_DISABLED",
+            message="Deterministic insights are disabled by server configuration.",
+            status_code=403,
+        )
+    _require_workspace(db, workspace_id, current_user)
+    src = _require_source(db, workspace_id, source_id)
+    schema_meta = db.scalar(
+        select(SchemaMetadata).where(
+            SchemaMetadata.source_id == src.id,
+            SchemaMetadata.workspace_id == workspace_id,
+        )
+    )
+    dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    try:
+        items = generate_deterministic_insights(
+            db,
+            workspace_id=workspace_id,
+            source_id=src.id,
+            adapter=adapter,
+            schema_meta=schema_meta,
+        )
+        return [
+            InsightResponse(
+                id=i.id,
+                workspace_id=i.workspace_id,
+                source_id=i.source_id,
+                kind=i.kind,
+                title=i.title,
+                summary=i.summary,
+                metric_value=i.metric_value,
+                evidence_sql=i.evidence_sql,
+                created_at=i.created_at,
+            )
+            for i in items
+        ]
+    finally:
+        adapter.close()
+
+
+@router.get("/insights", response_model=list[InsightResponse])
+def list_insights(
+    workspace_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[InsightResponse]:
+    """List persisted insights for a workspace."""
+    if not settings.insights_enabled:
+        return []
+    _require_workspace(db, workspace_id, current_user)
+    rows = db.scalars(
+        select(InsightRecord)
+        .where(InsightRecord.workspace_id == workspace_id)
+        .order_by(InsightRecord.created_at.desc())
+    ).all()
+    return [
+        InsightResponse(
+            id=i.id,
+            workspace_id=i.workspace_id,
+            source_id=i.source_id,
+            kind=i.kind,
+            title=i.title,
+            summary=i.summary,
+            metric_value=i.metric_value,
+            evidence_sql=i.evidence_sql,
+            created_at=i.created_at,
+        )
+        for i in rows
+    ]
+
+
+@router.get("/usage", response_model=UsageResponse)
+def get_usage(
+    workspace_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+) -> UsageResponse:
+    """Return daily question quota and LLM budget usage for a workspace."""
+    _require_workspace(db, workspace_id, current_user)
+    return get_daily_usage(db, workspace_id=workspace_id, settings=settings)

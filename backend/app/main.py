@@ -9,12 +9,16 @@ from uuid import uuid4
 from fastapi import FastAPI, Request, Response, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse, PlainTextResponse
 from slowapi.errors import RateLimitExceeded
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.ask import router as ask_router
 from app.api.auth import router as auth_router
 from app.api.deps import limiter
+from app.api.eval import router as eval_router
+from app.api.feedback import router as feedback_router
 from app.api.health import router as health_router
 from app.api.schema import router as schema_router
 from app.api.semantic import router as semantic_router
@@ -25,6 +29,7 @@ from app.config import Settings, get_settings
 from app.core.embeddings import preload_embedder_async
 from app.core.errors import AppError
 from app.core.logging import configure_logging, request_id_ctx
+from app.db.session import check_migrations_current
 from app.schemas.health import ErrorResponse
 
 logger = logging.getLogger("trustsql.api")
@@ -39,7 +44,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        """Preload embedding model off the event loop when enabled."""
+        """Verify migrations (when enforced) and preload embeddings off the event loop."""
+        if (cfg.enforce_migrations or is_prod) and not check_migrations_current(cfg.app_db_url):
+            raise RuntimeError(
+                "Pending Alembic migrations detected; run 'alembic upgrade head' before startup."
+            )
         if cfg.retrieval_preload_embeddings:
             await preload_embedder_async(cfg.embedding_model)
         yield
@@ -58,6 +67,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.state.limiter = limiter
 
+    if is_prod:
+        application.add_middleware(
+            TrustedHostMiddleware,
+            allowed_hosts=cfg.get_trusted_hosts_list(),
+        )
+
     application.add_middleware(
         CORSMiddleware,
         allow_origins=cfg.get_cors_origins_list(),
@@ -65,6 +80,31 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+
+    @application.middleware("http")
+    async def security_and_size_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        """Enforce max request size and attach standard security headers."""
+        content_len = request.headers.get("content-length")
+        if content_len and content_len.isdigit() and int(content_len) > cfg.max_request_bytes:
+            return JSONResponse(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                content={
+                    "code": "REQUEST_TOO_LARGE",
+                    "message": "Request body exceeds maximum allowed size.",
+                    "request_id": "",
+                },
+            )
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "no-referrer")
+        response.headers.setdefault(
+            "Permissions-Policy", "geolocation=(), microphone=(), camera=()"
+        )
+        return response
 
     @application.middleware("http")
     async def request_id_middleware(
@@ -188,6 +228,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
 
     application.include_router(health_router, prefix="/api")
+    application.include_router(ask_router, prefix="/api")
+    application.include_router(feedback_router, prefix="/api")
+    application.include_router(eval_router, prefix="/api")
+
+    if cfg.metrics_enabled:
+
+        @application.get("/api/metrics", include_in_schema=False)
+        def prometheus_metrics() -> PlainTextResponse:
+            """Expose basic Prometheus metrics in text exposition format."""
+            body = (
+                "# HELP trustsql_up Service liveness indicator\n"
+                "# TYPE trustsql_up gauge\n"
+                "trustsql_up 1\n"
+            )
+            return PlainTextResponse(body, media_type="text/plain; version=0.0.4")
     application.include_router(auth_router, prefix="/api")
     application.include_router(workspaces_router, prefix="/api")
     application.include_router(sources_router, prefix="/api")

@@ -1,0 +1,666 @@
+"""End-to-end Ask pipeline orchestrator with stage persistence, caching, and reproducibility."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.api.sources import build_adapter
+from app.config import Settings
+from app.core.analyzer import analyze_question
+from app.core.cache import (
+    compute_cache_key,
+    get_cached_response,
+    normalize_question,
+    set_cached_response,
+)
+from app.core.confidence import (
+    build_confidence_features,
+    load_confidence_model,
+    score_confidence,
+)
+from app.core.crypto import decrypt_secret
+from app.core.errors import AppError
+from app.core.explainer import (
+    compose_headline,
+    explain_query,
+    extract_lineage,
+    select_chart_hint,
+)
+from app.core.generator import EvaluatedCandidate, generate_and_rank_candidates
+from app.core.semantic import match_semantic_terms
+from app.core.usage import enforce_usage_quotas
+from app.db.models import (
+    Clarification,
+    DataSource,
+    QueryCandidate,
+    QueryLog,
+    SchemaMetadata,
+    SemanticLayerVersion,
+)
+from app.llm import LLMProvider, build_llm_provider
+from app.llm.prompts import PROMPT_VERSION
+from app.schemas.ask import (
+    AskAnswerData,
+    AskClarification,
+    AskConfidence,
+    AskResponse,
+    AskTiming,
+    ClarificationOption,
+    ConfidenceFactor,
+)
+from app.schemas.schema import ColumnProfile, TableProfile
+from app.schemas.semantic import SemanticLayerPayload
+
+logger = logging.getLogger("trustsql.pipeline")
+
+
+def _confidence_label(score: float) -> str:
+    """Map numeric confidence score to high/medium/low label."""
+    if score >= 0.80:
+        return "high"
+    if score >= 0.50:
+        return "medium"
+    return "low"
+
+
+def _compute_hand_weighted_confidence(
+    *,
+    selected: EvaluatedCandidate,
+    all_candidates: list[EvaluatedCandidate],
+    assumptions_count: int,
+    repair_used: bool,
+    has_verified_examples: bool,
+) -> tuple[AskConfidence, list[ConfidenceFactor]]:
+    """Compute initial hand-weighted 0-1 confidence score and factor breakdown."""
+    executable = [c for c in all_candidates if c.validation.valid and c.outcome is not None]
+    sel_hash = selected.outcome.result_hash if selected.outcome else None
+    agree_count = sum(
+        1 for c in executable if c.outcome is not None and c.outcome.result_hash == sel_hash
+    )
+    agreement_ratio = agree_count / max(len(executable), 1)
+    sanity_count = len(selected.outcome.sanity_flags) if selected.outcome else 0
+
+    score = 0.55
+    score += 0.20 * agreement_ratio
+    score += 0.15 if selected.uses_approved_metric else 0.0
+    score += 0.05 if has_verified_examples else 0.0
+    score -= min(0.15, 0.05 * assumptions_count)
+    score -= 0.20 if repair_used else 0.0
+    score -= min(0.25, 0.15 * sanity_count)
+    if selected.outcome and len(selected.outcome.result.rows) == 0:
+        score -= 0.10
+    score = round(max(0.0, min(1.0, score)), 4)
+
+    factors = [
+        ConfidenceFactor(
+            name="candidate_agreement",
+            value=round(agreement_ratio, 3),
+            effect="+0.20 max" if agreement_ratio > 0.5 else "mixed",
+        ),
+        ConfidenceFactor(
+            name="approved_metric",
+            value=1.0 if selected.uses_approved_metric else 0.0,
+            effect="+0.15" if selected.uses_approved_metric else "0.00",
+        ),
+        ConfidenceFactor(
+            name="assumptions_count",
+            value=float(assumptions_count),
+            effect=f"-{min(0.15, 0.05 * assumptions_count):.2f}",
+        ),
+        ConfidenceFactor(
+            name="repair_used",
+            value=1.0 if repair_used else 0.0,
+            effect="-0.20" if repair_used else "0.00",
+        ),
+        ConfidenceFactor(
+            name="sanity_flags",
+            value=float(sanity_count),
+            effect=f"-{min(0.25, 0.15 * sanity_count):.2f}",
+        ),
+    ]
+    label = _confidence_label(score)
+    return AskConfidence(score=score, label=label), factors  # type: ignore[arg-type]
+
+
+def _build_schema_context(
+    tables: list[TableProfile],
+    *,
+    include_samples: bool,
+) -> tuple[str, dict[str, set[str]]]:
+    """Build prompt-safe schema text and allow-list dictionary from profiled metadata."""
+    allowed_schema: dict[str, set[str]] = {}
+    lines: list[str] = []
+    for tbl in tables:
+        allowed_schema[tbl.name.lower()] = {col.name.lower() for col in tbl.columns}
+        col_parts: list[str] = []
+        for col in tbl.columns:
+            part = f"{col.name} ({col.data_type})"
+            if include_samples and col.sample_values:
+                samples = ", ".join(col.sample_values[:3])
+                part += f" [samples: {samples}]"
+            col_parts.append(part)
+        lines.append(f"Table {tbl.name}: " + "; ".join(col_parts))
+    return "\n".join(lines), allowed_schema
+
+
+def _update_stage(db: Session, qlog: QueryLog, stage: str) -> None:
+    """Persist current pipeline stage to query_logs for SSE/polling visibility."""
+    qlog.current_stage = stage
+    db.add(qlog)
+    db.commit()
+
+
+def _is_cancelled(db: Session, query_id: str) -> bool:
+    """Check whether the user cancelled the in-flight query."""
+    db.expire_all()
+    row = db.get(QueryLog, query_id)
+    return bool(row and row.cancelled)
+
+
+def _persist_final_response(
+    db: Session,
+    qlog: QueryLog,
+    response: AskResponse,
+    *,
+    tokens_in: int = 0,
+    tokens_out: int = 0,
+    cost_usd: float = 0.0,
+) -> AskResponse:
+    """Persist final AskResponse, status, and metrics onto QueryLog."""
+    qlog.status = response.status
+    qlog.current_stage = "done"
+    qlog.final_sql = response.sql
+    qlog.confidence_score = response.confidence.score if response.confidence else None
+    qlog.confidence_label = response.confidence.label if response.confidence else None
+    qlog.latency_ms = response.timing.latency_ms if response.timing else 0.0
+    qlog.tokens_in = tokens_in
+    qlog.tokens_out = tokens_out
+    qlog.cost_usd = cost_usd
+    qlog.response_json = response.model_dump_json()
+    db.add(qlog)
+    db.commit()
+    return response
+
+
+async def run_ask_pipeline(
+    db: Session,
+    *,
+    settings: Settings,
+    workspace_id: str,
+    source_id: str,
+    question: str,
+    llm_provider: LLMProvider | None = None,
+    query_log: QueryLog | None = None,
+    clarification_answer: str | None = None,
+    resolved_clarification: bool = False,
+) -> AskResponse:
+    """Execute the full TrustSQL Ask pipeline with validation, ranking, and persistence."""
+    started = time.perf_counter()
+    enforce_usage_quotas(db, workspace_id=workspace_id, settings=settings)
+
+    source = db.scalar(
+        select(DataSource).where(
+            DataSource.id == source_id,
+            DataSource.workspace_id == workspace_id,
+        )
+    )
+    if source is None:
+        raise AppError(
+            code="SOURCE_NOT_FOUND",
+            message="Data source not found in this workspace.",
+            status_code=404,
+        )
+
+    schema_meta = db.scalar(
+        select(SchemaMetadata).where(
+            SchemaMetadata.source_id == source.id,
+            SchemaMetadata.workspace_id == workspace_id,
+        )
+    )
+    semantic_row = db.scalar(
+        select(SemanticLayerVersion)
+        .where(
+            SemanticLayerVersion.source_id == source.id,
+            SemanticLayerVersion.workspace_id == workspace_id,
+        )
+        .order_by(SemanticLayerVersion.version.desc())
+    )
+    semantic_version = semantic_row.version if semantic_row else 0
+    semantic_status = semantic_row.status if semantic_row else "inferred"
+    semantic_layer = (
+        SemanticLayerPayload.model_validate_json(semantic_row.definition_json)
+        if semantic_row
+        else None
+    )
+
+    schema_hash = schema_meta.schema_hash if schema_meta else source.schema_hash
+    repro = {
+        "schema_hash": schema_hash,
+        "semantic_version": str(semantic_version),
+        "prompt_version": PROMPT_VERSION,
+        "model": settings.llm_model,
+        "fast_model": settings.llm_model_fast,
+    }
+
+    effective_question = (
+        f"{question}\nClarification: {clarification_answer}"
+        if clarification_answer
+        else question
+    )
+    norm_q = normalize_question(effective_question)
+
+    if query_log is None:
+        query_log = QueryLog(
+            workspace_id=workspace_id,
+            source_id=source.id,
+            question=question,
+            normalized_question=norm_q,
+            status="running",
+            current_stage="understanding",
+            clarification_resolved=resolved_clarification,
+            schema_hash=schema_hash,
+            semantic_version=semantic_version,
+            prompt_version=PROMPT_VERSION,
+            model_name=settings.llm_model,
+        )
+        db.add(query_log)
+        db.commit()
+        db.refresh(query_log)
+    else:
+        query_log.clarification_resolved = resolved_clarification
+        query_log.status = "running"
+        query_log.current_stage = "understanding"
+        db.add(query_log)
+        db.commit()
+
+    # Check cache only when not resuming an unresolved flow
+    cache_key = compute_cache_key(
+        workspace_id=workspace_id,
+        source_id=source.id,
+        normalized_question=norm_q,
+        schema_hash=schema_hash,
+        semantic_version=semantic_version,
+    )
+    cached = get_cached_response(
+        db, workspace_id=workspace_id, source_id=source.id, cache_key=cache_key
+    )
+    if cached is not None and cached.status == "answered":
+        cached_copy = cached.model_copy(
+            update={
+                "query_log_id": query_log.id,
+                "current_stage": "done",
+                "timing": AskTiming(
+                    latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                    tokens=0,
+                    cost_usd=0.0,
+                ),
+            }
+        )
+        return _persist_final_response(db, query_log, cached_copy)
+
+    # Stage 1: Understanding / Rule-first Analyzer
+    analysis = analyze_question(
+        effective_question,
+        semantic_layer=semantic_layer,
+        semantic_status=semantic_status,
+        resolved=resolved_clarification,
+    )
+    if analysis.blocked:
+        resp = AskResponse(
+            status="blocked",
+            query_log_id=query_log.id,
+            warnings=[analysis.block_reason or "Request blocked by safety policy."],
+            blocked_reason_class=analysis.blocked_reason_class,
+            reproducibility=repro,
+            current_stage="done",
+            timing=AskTiming(
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                tokens=0,
+                cost_usd=0.0,
+            ),
+        )
+        return _persist_final_response(db, query_log, resp)
+
+    if analysis.needs_clarification and analysis.clarification is not None:
+        clar_row = Clarification(
+            workspace_id=workspace_id,
+            query_log_id=query_log.id,
+            question_text=analysis.clarification.question_text,
+            options_json=json.dumps(
+                [opt.model_dump() for opt in analysis.clarification.options]
+            ),
+        )
+        db.add(clar_row)
+        db.commit()
+        resp = AskResponse(
+            status="needs_clarification",
+            query_log_id=query_log.id,
+            clarification=analysis.clarification,
+            assumptions=analysis.assumptions,
+            reproducibility=repro,
+            current_stage="done",
+            timing=AskTiming(
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                tokens=0,
+                cost_usd=0.0,
+            ),
+        )
+        return _persist_final_response(db, query_log, resp)
+
+    if _is_cancelled(db, query_log.id):
+        resp = AskResponse(
+            status="error",
+            query_log_id=query_log.id,
+            error_code="CANCELLED",
+            error_message="Query was cancelled by user.",
+            current_stage="done",
+            reproducibility=repro,
+        )
+        return _persist_final_response(db, query_log, resp)
+
+    # Stage 2: Finding data (Schema + Semantic matches)
+    _update_stage(db, query_log, "finding_data")
+    dsn = decrypt_secret(source.encrypted_dsn, settings.encryption_key)
+    dialect: Any = "sqlite" if source.dialect == "sqlite" else "postgresql"
+    adapter = build_adapter(source.dialect, dsn, timeout_s=settings.query_timeout_s)
+
+    try:
+        if schema_meta is not None:
+            raw_tables = json.loads(schema_meta.tables_json)
+            tables = [TableProfile.model_validate(item) for item in raw_tables]
+            include_samples = bool(settings.send_sample_values and schema_meta.send_sample_values)
+        else:
+            raw_info = adapter.get_schema()
+            tables = [
+                TableProfile(
+                    name=t.name,
+                    schema_name=t.schema_name,
+                    row_count=0,
+                    columns=[
+                        ColumnProfile(
+                            name=c.name,
+                            data_type=c.data_type,
+                            nullable=c.nullable,
+                            is_primary_key=c.is_primary_key,
+                            null_pct=0.0,
+                            unique_pct=0.0,
+                        )
+                        for c in t.columns
+                    ],
+                )
+                for t in raw_info
+            ]
+            include_samples = settings.send_sample_values
+
+        schema_context, allowed_schema = _build_schema_context(
+            tables, include_samples=include_samples
+        )
+        matched_sem = (
+            match_semantic_terms(effective_question, semantic_layer)
+            if semantic_layer
+            else {"metrics": [], "dimensions": [], "glossary": []}
+        )
+        semantic_context = json.dumps(matched_sem) if any(matched_sem.values()) else ""
+        matched_metric_names = [
+            m["name"] if isinstance(m, dict) else str(m)
+            for m in matched_sem.get("metrics", [])
+        ]
+
+        # Stage 3-5: Writing query, Safety checks, Running
+        _update_stage(db, query_log, "writing_query")
+        provider = llm_provider or build_llm_provider(settings)
+
+        gen = await generate_and_rank_candidates(
+            provider,
+            model=settings.llm_model,
+            dialect=dialect,
+            question=effective_question,
+            schema_context=schema_context,
+            semantic_context=semantic_context,
+            examples_context="",
+            allowed_schema=allowed_schema,
+            adapter=adapter,
+            num_candidates=settings.num_candidates,
+            row_limit=settings.row_limit,
+            cost_threshold=settings.cost_threshold,
+            timeout_s=settings.query_timeout_s,
+            llm_timeout_s=settings.llm_timeout_s,
+            resolved_clarification=resolved_clarification,
+        )
+    except Exception as exc:
+        logger.exception("Ask pipeline failed", extra={"query_id": query_log.id})
+        resp = AskResponse(
+            status="error",
+            query_log_id=query_log.id,
+            error_code="PIPELINE_ERROR",
+            error_message=f"Pipeline failed: {type(exc).__name__}",
+            reproducibility=repro,
+            current_stage="done",
+            timing=AskTiming(
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                tokens=0,
+                cost_usd=0.0,
+            ),
+        )
+        return _persist_final_response(db, query_log, resp)
+    finally:
+        adapter.close()
+
+    if gen.needs_clarification and not resolved_clarification and gen.clarification_question:
+        opts = [
+            ClarificationOption(
+                id=f"opt_{idx}",
+                label=opt_text,
+                meaning=opt_text,
+            )
+            for idx, opt_text in enumerate(gen.clarification_options)
+        ]
+        clar_payload = AskClarification(
+            question_text=gen.clarification_question,
+            options=opts,
+            default_option_id=opts[0].id if opts else None,
+        )
+        db.add(
+            Clarification(
+                workspace_id=workspace_id,
+                query_log_id=query_log.id,
+                question_text=clar_payload.question_text,
+                options_json=json.dumps([o.model_dump() for o in opts]),
+            )
+        )
+        db.commit()
+        resp = AskResponse(
+            status="needs_clarification",
+            query_log_id=query_log.id,
+            clarification=clar_payload,
+            assumptions=analysis.assumptions,
+            reproducibility=repro,
+            current_stage="done",
+            timing=AskTiming(
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                tokens=gen.total_tokens_in + gen.total_tokens_out,
+                cost_usd=round(gen.total_cost_usd, 6),
+            ),
+        )
+        return _persist_final_response(
+            db,
+            query_log,
+            resp,
+            tokens_in=gen.total_tokens_in,
+            tokens_out=gen.total_tokens_out,
+            cost_usd=gen.total_cost_usd,
+        )
+
+    # Persist all evaluated candidates
+    _update_stage(db, query_log, "safety_checks")
+    for cand in gen.candidates:
+        db.add(
+            QueryCandidate(
+                workspace_id=workspace_id,
+                query_log_id=query_log.id,
+                candidate_index=cand.index,
+                sql=cand.sql,
+                valid=cand.validation.valid,
+                validation_errors_json=json.dumps(cand.validation.errors),
+                result_hash=cand.outcome.result_hash if cand.outcome else None,
+                row_count=len(cand.outcome.result.rows) if cand.outcome else 0,
+                selected=cand is gen.selected,
+                score=cand.score,
+            )
+        )
+    db.commit()
+
+    if gen.selected is None or gen.selected.outcome is None:
+        best_attempt_sql = gen.candidates[0].sql if gen.candidates else None
+        resp = AskResponse(
+            status="abstained",
+            query_log_id=query_log.id,
+            sql=best_attempt_sql,
+            assumptions=analysis.assumptions,
+            warnings=["Could not produce a safe, valid query that executed cleanly."],
+            reproducibility=repro,
+            current_stage="done",
+            timing=AskTiming(
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                tokens=gen.total_tokens_in + gen.total_tokens_out,
+                cost_usd=round(gen.total_cost_usd, 6),
+            ),
+        )
+        return _persist_final_response(
+            db,
+            query_log,
+            resp,
+            tokens_in=gen.total_tokens_in,
+            tokens_out=gen.total_tokens_out,
+            cost_usd=gen.total_cost_usd,
+        )
+
+    _update_stage(db, query_log, "running")
+    selected = gen.selected
+    assert selected.outcome is not None
+    outcome = selected.outcome
+    combined_assumptions = list(dict.fromkeys([*analysis.assumptions, *selected.assumptions]))
+
+    executable = [c for c in gen.candidates if c.validation.valid and c.outcome is not None]
+    sel_hash = selected.outcome.result_hash if selected.outcome else None
+    agree_count = sum(
+        1 for c in executable if c.outcome is not None and c.outcome.result_hash == sel_hash
+    )
+    agreement_ratio = agree_count / max(len(executable), 1)
+    sanity_count = len(selected.outcome.sanity_flags) if selected.outcome else 0
+    feats = build_confidence_features(
+        agreement_ratio=agreement_ratio,
+        validation_passed=selected.validation.valid,
+        uses_approved_metric=selected.uses_approved_metric,
+        assumptions_count=len(combined_assumptions),
+        repair_used=gen.repair_used,
+        sanity_flag_count=sanity_count,
+    )
+    confidence_artifact = load_confidence_model(settings.confidence_model_path)
+    confidence, factors = score_confidence(feats, artifact=confidence_artifact)
+
+    warnings = list(selected.validation.warnings) + list(outcome.sanity_flags)
+    if confidence.score < settings.confidence_abstain:
+        resp = AskResponse(
+            status="abstained",
+            query_log_id=query_log.id,
+            sql=selected.sql,
+            confidence=confidence,
+            confidence_factors=factors,
+            assumptions=combined_assumptions,
+            tables_used=list(selected.validation.tables_used),
+            warnings=[
+                (
+                    f"Confidence {confidence.score:.2f} is below abstain threshold "
+                    f"{settings.confidence_abstain:.2f}."
+                ),
+                *warnings,
+            ],
+            reproducibility=repro,
+            current_stage="done",
+            timing=AskTiming(
+                latency_ms=round((time.perf_counter() - started) * 1000, 2),
+                tokens=gen.total_tokens_in + gen.total_tokens_out,
+                cost_usd=round(gen.total_cost_usd, 6),
+            ),
+        )
+        return _persist_final_response(
+            db,
+            query_log,
+            resp,
+            tokens_in=gen.total_tokens_in,
+            tokens_out=gen.total_tokens_out,
+            cost_usd=gen.total_cost_usd,
+        )
+
+    expl_steps, expl_tokens, expl_cost = await explain_query(
+        provider,
+        model_fast=settings.llm_model_fast,
+        question=effective_question,
+        sql=selected.sql,
+        columns=outcome.result.columns,
+        rows=outcome.result.rows,
+        timeout_s=settings.llm_timeout_s,
+    )
+    total_tokens = gen.total_tokens_in + gen.total_tokens_out + expl_tokens
+    total_cost = round(gen.total_cost_usd + expl_cost, 6)
+
+    resp = AskResponse(
+        status="answered",
+        query_log_id=query_log.id,
+        answer=AskAnswerData(
+            columns=outcome.result.columns,
+            rows=outcome.result.rows,
+            row_count=len(outcome.result.rows),
+            truncated=outcome.result.truncated,
+        ),
+        sql=selected.sql,
+        explanation=expl_steps,
+        confidence=confidence,
+        confidence_factors=factors,
+        assumptions=combined_assumptions,
+        tables_used=list(selected.validation.tables_used),
+        warnings=warnings,
+        headline=compose_headline(
+            outcome.result.columns,
+            outcome.result.rows,
+            truncated=outcome.result.truncated,
+        ),
+        chart_hint=select_chart_hint(outcome.result.columns, outcome.result.rows),
+        lineage=extract_lineage(
+            selected.sql,
+            dialect=dialect,
+            tables_used=list(selected.validation.tables_used),
+            matched_metrics=matched_metric_names,
+        ),
+        reproducibility=repro,
+        current_stage="done",
+        timing=AskTiming(
+            latency_ms=round((time.perf_counter() - started) * 1000, 2),
+            tokens=total_tokens,
+            cost_usd=total_cost,
+        ),
+    )
+    _persist_final_response(
+        db,
+        query_log,
+        resp,
+        tokens_in=gen.total_tokens_in,
+        tokens_out=gen.total_tokens_out + expl_tokens,
+        cost_usd=total_cost,
+    )
+    set_cached_response(
+        db,
+        workspace_id=workspace_id,
+        source_id=source.id,
+        cache_key=cache_key,
+        response=resp,
+        ttl_s=settings.cache_ttl_s,
+    )
+    return resp

@@ -66,9 +66,18 @@ class Settings(BaseSettings):
     row_limit: int = Field(default=1000, ge=1, le=10000)
     cost_threshold: int = Field(default=100000, ge=1)
     confidence_abstain: float = Field(default=0.35, ge=0.0, le=1.0)
+    confidence_model_path: str = "./data/confidence_model.pkl"
     cache_ttl_s: int = Field(default=3600, ge=0)
+    daily_question_quota: int = Field(default=500, ge=1)
+    daily_llm_budget_usd: float = Field(default=5.0, ge=0.0)
+    insights_enabled: bool = True
 
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
+    trusted_hosts: str = "localhost,127.0.0.1,testserver"
+    global_rate_limit: str = "120/minute"
+    max_request_bytes: int = Field(default=27262976, ge=1024)
+    enforce_migrations: bool = False
+    metrics_enabled: bool = True
 
     @model_validator(mode="after")
     def validate_production_safety(self) -> "Settings":
@@ -76,15 +85,27 @@ class Settings(BaseSettings):
         if self.app_env == "production":
             if not self.auth_enabled:
                 raise ValueError("AUTH_ENABLED cannot be false when APP_ENV=production.")
-            if not self.jwt_secret or self.jwt_secret.startswith("replace-with-"):
+            if (
+                not self.jwt_secret
+                or self.jwt_secret.startswith("replace-with-")
+                or self.jwt_secret.startswith("CHANGE_ME_")
+            ):
                 raise ValueError("JWT_SECRET must be set to a valid secret in production.")
-            if not self.encryption_key or self.encryption_key.startswith("replace-with-"):
+            if (
+                not self.encryption_key
+                or self.encryption_key.startswith("replace-with-")
+                or self.encryption_key.startswith("CHANGE_ME_")
+            ):
                 raise ValueError("ENCRYPTION_KEY must be set to a valid secret in production.")
         return self
 
     def get_cors_origins_list(self) -> list[str]:
         """Parse comma-separated CORS origins into a clean list."""
         return [origin.strip() for origin in self.cors_origins.split(",") if origin.strip()]
+
+    def get_trusted_hosts_list(self) -> list[str]:
+        """Parse comma-separated trusted hosts into a clean list."""
+        return [host.strip() for host in self.trusted_hosts.split(",") if host.strip()]
 
     def get_llm_cost_table(self) -> dict[str, dict[str, float]]:
         """Parse per-1M-token pricing table from LLM_COST_TABLE_JSON."""
