@@ -76,6 +76,8 @@ class DataSource(Base):
     encrypted_dsn: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(32), default="verified", nullable=False)
     schema_hash: Mapped[str] = mapped_column(String(64), default="", nullable=False)
+    # PostgreSQL staging schema for uploaded datasets (empty = default public).
+    staging_schema: Mapped[str] = mapped_column(String(80), default="", nullable=False)
     last_tested_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )

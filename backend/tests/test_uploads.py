@@ -136,6 +136,69 @@ def test_csv_upload_profile_import_and_delete_with_formula_sanitization(tmp_path
         assert client.get(f"/api/workspaces/{ws_id}/sources", headers=headers).json() == []
 
 
+def test_two_datasets_same_table_name_are_isolated(tmp_path: Path) -> None:
+    """Two datasets in one workspace with the same table name stay separate.
+
+    Regression for per-dataset staging: previously both shared one workspace
+    staging DB/schema and the second import replaced the first dataset.
+    """
+    with _setup_app(tmp_path) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "iso@example.com", "full_name": "Iso", "password": "Password123!"},
+        )
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        ws_id = client.get("/api/workspaces", headers=headers).json()[0]["id"]
+
+        def upload_and_import(filename: str, csv_text: str) -> dict:
+            up = client.post(
+                f"/api/workspaces/{ws_id}/datasets/upload",
+                files={"file": (filename, csv_text.encode(), "text/csv")},
+                headers=headers,
+            )
+            assert up.status_code == 201
+            ds_id = up.json()["id"]
+            imp = client.post(
+                f"/api/workspaces/{ws_id}/datasets/{ds_id}/import",
+                json={"table_name": "data"},
+                headers=headers,
+            )
+            assert imp.status_code == 200
+            return {"ds_id": ds_id, "source_id": imp.json()["source_id"]}
+
+        first = upload_and_import("first.csv", "id,amount\n1,100\n")
+        second = upload_and_import("second.csv", "id,amount\n2,200\n3,300\n")
+
+        assert first["source_id"] != second["source_id"]
+        # Each dataset has its own staging DB file under the workspace dir.
+        staging_dir = tmp_path / "uploads" / ws_id
+        assert (staging_dir / f"{first['ds_id']}.db").exists()
+        assert (staging_dir / f"{second['ds_id']}.db").exists()
+
+        # Both sources profile independently (row counts do not bleed across).
+        def profile_rows(source_id: str) -> int:
+            prof = client.post(
+                f"/api/workspaces/{ws_id}/sources/{source_id}/profile",
+                json={},
+                headers=headers,
+            )
+            assert prof.status_code == 200
+            tables = prof.json()["tables"]
+            return tables[0]["row_count"]
+
+        assert profile_rows(first["source_id"]) == 1
+        assert profile_rows(second["source_id"]) == 2
+
+        # Deleting the first dataset leaves the second fully intact.
+        assert (
+            client.delete(
+                f"/api/workspaces/{ws_id}/datasets/{first['ds_id']}", headers=headers
+            ).status_code
+            == 204
+        )
+        assert profile_rows(second["source_id"]) == 2
+
+
 def test_xlsx_sheet_selection_and_sanitization(tmp_path: Path) -> None:
     """Multi-sheet XLSX selects sheet, neutralizes formulas, and imports cleanly."""
     with _setup_app(tmp_path) as client:

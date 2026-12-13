@@ -149,7 +149,7 @@ def run_source_profile(
     )
 
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         schema_hash, tables, rels, drafts, changed, affected = profile_source(
             adapter,

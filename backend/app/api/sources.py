@@ -26,10 +26,16 @@ from app.schemas.sources import (
 router = APIRouter(tags=["sources"])
 
 
-def build_adapter(dialect: str, dsn: str, timeout_s: int = 10) -> DataAdapter:
-    """Instantiate the appropriate DataAdapter for the given dialect."""
+def build_adapter(
+    dialect: str, dsn: str, timeout_s: int = 10, schema: str | None = None
+) -> DataAdapter:
+    """Instantiate the appropriate DataAdapter for the given dialect.
+
+    ``schema`` restricts PostgreSQL adapters to one dataset schema
+    (uploaded datasets); SQLite isolation is by per-dataset database file.
+    """
     if dialect == "postgresql":
-        return PostgresAdapter(dsn=dsn, timeout_s=timeout_s)
+        return PostgresAdapter(dsn=dsn, timeout_s=timeout_s, schema=schema or "public")
     if dialect == "sqlite":
         return SqliteAdapter(dsn=dsn, timeout_s=timeout_s)
     raise AppError(
@@ -163,7 +169,7 @@ def test_workspace_source(
         )
 
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         ro_check = adapter.test()
         new_hash = src.schema_hash

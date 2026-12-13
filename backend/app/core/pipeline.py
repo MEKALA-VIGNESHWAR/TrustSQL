@@ -369,7 +369,7 @@ async def run_ask_pipeline(
     _update_stage(db, query_log, "finding_data")
     dsn = decrypt_secret(source.encrypted_dsn, settings.encryption_key)
     dialect: Any = "sqlite" if source.dialect == "sqlite" else "postgresql"
-    adapter = build_adapter(source.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(source.dialect, dsn, timeout_s=settings.query_timeout_s, schema=source.staging_schema or None)
 
     try:
         if schema_meta is not None:

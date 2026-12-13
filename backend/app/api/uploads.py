@@ -76,23 +76,33 @@ def _to_dataset_response(ds: UploadedDataset) -> DatasetResponse:
     )
 
 
+def dataset_staging_schema(dataset_id: str) -> str:
+    """Return the isolated PostgreSQL staging schema for one dataset."""
+    short = sanitize_identifier(dataset_id.replace("-", "")[:12], fallback="dataset")
+    return f"ds_{short}"
+
+
 def _get_staging_target(
     settings: Settings,
     workspace_id: str,
+    dataset_id: str,
 ) -> tuple[Engine, str, str, str]:
-    """Return (rw_engine, staging_schema, ro_dialect, ro_dsn) for isolated workspace staging."""
-    ws_short = sanitize_identifier(workspace_id.replace("-", "")[:12], fallback="ws")
-    staging_schema = f"staging_{ws_short}"
+    """Return (rw_engine, staging_schema, ro_dialect, ro_dsn) for ONE dataset.
+
+    PostgreSQL: a dedicated ``ds_<short-id>`` schema in the app database and
+    the app DSN as the read-only connection (never the demo target DSN).
+    SQLite: a dedicated ``<dataset_id>.db`` file per dataset.
+    """
+    staging_schema = dataset_staging_schema(dataset_id)
     if settings.app_db_url.startswith("postgresql"):
         rw_engine = get_engine(settings.app_db_url)
-        ro_dsn = settings.target_db_url or settings.app_db_url
-        return rw_engine, staging_schema, "postgresql", ro_dsn
+        return rw_engine, staging_schema, "postgresql", settings.app_db_url
 
     ws_dir = Path(settings.upload_staging_dir) / workspace_id
     ws_dir.mkdir(parents=True, exist_ok=True)
-    db_file = (ws_dir / "staging.db").resolve()
+    db_file = (ws_dir / f"{dataset_id}.db").resolve()
     dsn = f"sqlite+pysqlite:///{db_file.as_posix()}"
-    return get_engine(dsn), staging_schema, "sqlite", dsn
+    return get_engine(dsn), "", "sqlite", dsn
 
 
 @router.get(
@@ -211,16 +221,20 @@ def import_dataset(
 
     df = parse_upload_dataframe(Path(ds.file_path), ds.file_type, sheet_name=sheet)
     profile = build_quality_profile(df)
-    rw_engine, staging_schema, ro_dialect, ro_dsn = _get_staging_target(settings, workspace.id)
+    rw_engine, staging_schema, ro_dialect, ro_dsn = _get_staging_target(
+        settings, workspace.id, ds.id
+    )
     clean_table = import_dataframe_to_staging(
         df=df,
         engine=rw_engine,
         table_name=desired_table,
-        staging_schema=staging_schema,
+        staging_schema=staging_schema or None,
     )
 
     # Register and verify through the exact same read-only DataAdapter pipeline
-    adapter = build_adapter(ro_dialect, ro_dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(
+        ro_dialect, ro_dsn, timeout_s=settings.query_timeout_s, schema=staging_schema or None
+    )
     try:
         ro_check = adapter.test()
         if not ro_check.is_readonly:
@@ -242,6 +256,7 @@ def import_dataset(
         encrypted_dsn=encrypted_dsn,
         status="verified",
         schema_hash=schema_hash,
+        staging_schema=staging_schema,
     )
     db.add(src)
     db.flush()
@@ -271,7 +286,7 @@ def delete_dataset(
     """Delete dataset, drop its staging table, remove uploaded file, and clean source."""
     ds = _get_dataset(db, workspace.id, dataset_id)
     if ds.table_name:
-        rw_engine, staging_schema, _, _ = _get_staging_target(settings, workspace.id)
+        rw_engine, staging_schema, _, _ = _get_staging_target(settings, workspace.id, ds.id)
         drop_staging_table(
             engine=rw_engine,
             table_name=ds.table_name,

@@ -342,7 +342,7 @@ def refresh_pin(
 
     src = _require_source(db, workspace_id, pin.source_id)
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         dialect = adapter.get_dialect()
         vr, vq = validate_sql(
@@ -403,7 +403,7 @@ def generate_insights(
         )
     )
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         items = generate_deterministic_insights(
             db,
