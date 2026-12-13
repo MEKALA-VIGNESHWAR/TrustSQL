@@ -98,10 +98,20 @@ def test_settings_refuse_auth_disabled_in_production() -> None:
 
 def test_production_disables_openapi_docs(tmp_path: Path) -> None:
     """OpenAPI JSON and Swagger UI are disabled when APP_ENV=production."""
+    # Production startup refuses pending migrations, so migrate a temp DB first.
+    from alembic import command as alembic_command
+    from alembic.config import Config as AlembicConfig
+
+    db_url = f"sqlite+pysqlite:///{tmp_path / 'prod_docs.db'}"
+    alembic_ini = Path(__file__).resolve().parents[1] / "alembic.ini"
+    alembic_cfg = AlembicConfig(str(alembic_ini))
+    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+    alembic_command.upgrade(alembic_cfg, "head")
+
     prod_settings = Settings(
         _env_file=None,
         app_env="production",
-        app_db_url="sqlite+pysqlite:///:memory:",
+        app_db_url=db_url,
         auth_enabled=True,
         jwt_secret="valid-prod-jwt-secret-32-chars-min",
         encryption_key="valid-prod-key",

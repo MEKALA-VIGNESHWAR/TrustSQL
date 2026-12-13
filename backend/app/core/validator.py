@@ -541,10 +541,24 @@ def validate_sql(
             None,
         )
 
-    # Rule 6: Enforce LIMIT if missing
-    if isinstance(tree, (exp.Select, exp.Union)) and tree.args.get("limit") is None:
-        tree = tree.limit(row_limit)
-        warnings.append(f"Appended LIMIT {row_limit} for safety.")
+    # Rule 6: Enforce LIMIT — append if missing, clamp if over the row limit
+    # (including non-numeric forms such as LIMIT ALL).
+    if isinstance(tree, (exp.Select, exp.Union)):
+        limit_node = tree.args.get("limit")
+        if limit_node is None:
+            tree = tree.limit(row_limit)
+            warnings.append(f"Appended LIMIT {row_limit} for safety.")
+        else:
+            limit_expr = limit_node.expression if isinstance(limit_node, exp.Limit) else None
+            limit_value: int | None = None
+            if isinstance(limit_expr, exp.Literal) and not limit_expr.is_string:
+                try:
+                    limit_value = int(limit_expr.name)
+                except ValueError:
+                    limit_value = None
+            if limit_value is None or limit_value > row_limit:
+                tree = tree.limit(row_limit)
+                warnings.append(f"Clamped LIMIT to {row_limit} for safety.")
 
     final_sql = tree.sql(dialect=sg_dialect)
 

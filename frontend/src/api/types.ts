@@ -93,9 +93,12 @@ export interface AskResponse {
 export interface AskRequest {
   question: string;
   connection_id: string;
+  /** Required by the backend; injected by the API client in live mode. */
+  workspace_id?: string;
 }
 
 export interface AskClarifyRequest {
+  workspace_id?: string;
   query_log_id: string;
   selected_option_id?: string;
   free_text?: string;

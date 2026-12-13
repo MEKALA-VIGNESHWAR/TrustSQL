@@ -1,6 +1,7 @@
 """Schema discovery, profiling, and privacy-switch API endpoints."""
 
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -14,6 +15,7 @@ from app.config import Settings, get_settings
 from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
 from app.core.profiler import profile_source
+from app.core.retrieval import ColumnValueDoc, SchemaDoc, build_retriever
 from app.db.models import DataSource, SchemaMetadata, Workspace
 from app.db.session import get_db
 from app.schemas.schema import (
@@ -26,6 +28,50 @@ from app.schemas.schema import (
 )
 
 router = APIRouter(tags=["schema"])
+
+logger = logging.getLogger("trustsql.api.schema")
+
+
+def _index_profile_for_retrieval(
+    settings: Settings, workspace_id: str, source_id: str, tables: list[TableProfile]
+) -> None:
+    """Best-effort indexing of profiled schema/items/values into ChromaDB."""
+    try:
+        schema_docs: list[SchemaDoc] = []
+        value_docs: list[ColumnValueDoc] = []
+        for table in tables:
+            col_names = ", ".join(c.name for c in table.columns)
+            schema_docs.append(
+                SchemaDoc(
+                    table_name=table.name,
+                    text=f"{table.name} table with columns {col_names}",
+                )
+            )
+            for col in table.columns:
+                schema_docs.append(
+                    SchemaDoc(
+                        table_name=table.name,
+                        column_name=col.name,
+                        text=f"{table.name}.{col.name} {col.data_type}",
+                    )
+                )
+                if settings.send_sample_values:
+                    for value in col.sample_values[:5]:
+                        value_docs.append(
+                            ColumnValueDoc(
+                                table_name=table.name, column_name=col.name, value=value
+                            )
+                        )
+        retriever = build_retriever(
+            settings.chroma_persist_dir,
+            settings.embedding_model,
+            preload_embeddings=settings.retrieval_preload_embeddings,
+        )
+        retriever.index_schema_items(workspace_id, source_id, schema_docs)
+        if value_docs:
+            retriever.index_column_values(workspace_id, source_id, value_docs[:500])
+    except Exception:
+        logger.warning("Schema indexing for retrieval failed", exc_info=True)
 
 
 def _get_source(db: Session, workspace_id: str, source_id: str) -> DataSource:
@@ -148,6 +194,7 @@ def run_source_profile(
     src.schema_hash = schema_hash
     db.commit()
     db.refresh(meta)
+    _index_profile_for_retrieval(settings, workspace.id, src.id, tables)
     return _to_discovery_response(meta)
 
 

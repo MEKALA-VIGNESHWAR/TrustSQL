@@ -84,6 +84,20 @@ services:
           cpus: "2.0"
           memory: 2G
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
   caddy:
     image: caddy:2.8.4-alpine
     restart: unless-stopped
@@ -95,8 +109,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      backend:
-        condition: service_healthy
+      frontend:
+        condition: service_started
     deploy:
       resources:
         limits:

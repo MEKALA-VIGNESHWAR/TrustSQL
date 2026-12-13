@@ -33,6 +33,7 @@ from app.core.explainer import (
     select_chart_hint,
 )
 from app.core.generator import EvaluatedCandidate, generate_and_rank_candidates
+from app.core.retrieval import build_retriever, format_retrieval_context
 from app.core.semantic import match_semantic_terms
 from app.core.usage import enforce_usage_quotas
 from app.db.models import (
@@ -412,6 +413,26 @@ async def run_ask_pipeline(
             for m in matched_sem.get("metrics", [])
         ]
 
+        # Retrieval (best-effort): surface verified examples + value hints.
+        # Any failure (empty store, embedder unavailable) falls back to no
+        # examples context, preserving the previous behaviour.
+        examples_context = ""
+        try:
+            retriever = build_retriever(
+                settings.chroma_persist_dir,
+                settings.embedding_model,
+                preload_embeddings=settings.retrieval_preload_embeddings,
+            )
+            retrieval_result = retriever.retrieve(
+                workspace_id=query_log.workspace_id,
+                source_id=source.id,
+                question=effective_question,
+                top_k=settings.retrieval_top_k,
+            )
+            examples_context = format_retrieval_context(retrieval_result)
+        except Exception:
+            logger.warning("Retrieval failed; continuing without examples", exc_info=True)
+
         # Stage 3-5: Writing query, Safety checks, Running
         _update_stage(db, query_log, "writing_query")
         provider = llm_provider or build_llm_provider(settings)
@@ -423,7 +444,7 @@ async def run_ask_pipeline(
             question=effective_question,
             schema_context=schema_context,
             semantic_context=semantic_context,
-            examples_context="",
+            examples_context=examples_context,
             allowed_schema=allowed_schema,
             adapter=adapter,
             num_candidates=settings.num_candidates,

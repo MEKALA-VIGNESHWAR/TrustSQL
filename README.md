@@ -23,10 +23,13 @@ Follows Section 6 of the implementation plan:
    ```bash
    docker compose up --build -d
    ```
-3. Seed `demo_shop` (deterministic ~50,000 orders):
+3. Create the backend virtualenv and seed `demo_shop` (deterministic ~50,000 orders):
    ```powershell
+   python -m venv backend\.venv
+   backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
    backend\.venv\Scripts\python.exe data\demo_shop\seed.py
    ```
+   (Git Bash: use forward slashes, e.g. `backend/.venv/Scripts/python.exe`.)
 4. Open the UI at `http://localhost:3000` and check API health at `http://localhost:8000/api/health`.
 
 ## Windows (PowerShell / Git Bash) Equivalents for `Makefile` Targets
@@ -44,7 +47,10 @@ On Windows where `make` may not be installed, run these equivalent commands from
   ```
 
 ### `make migrate`
-- *(Alembic migrations are deferred until app tables are added in a later phase.)*
+- **PowerShell / Git Bash:**
+  ```powershell
+  Push-Location backend; .\.venv\Scripts\alembic.exe upgrade head; Pop-Location
+  ```
 
 ### `make test`
 - **PowerShell:**
@@ -57,4 +63,8 @@ On Windows where `make` may not be installed, run these equivalent commands from
   ```
 
 ### `make eval`
-- *(Evaluation harness will be implemented in Phase 1.)*
+- Runs the offline evaluation harness (configs A–F) on the demo_shop dataset
+  and prints the config-F summary. Note: the offline harness requires explicit
+  predictions to score accuracy; without them it reports missing predictions
+  rather than synthetic perfect scores.
+- **PowerShell / Git Bash:** see the `eval` target in the `Makefile`.

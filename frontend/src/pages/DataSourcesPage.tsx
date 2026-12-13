@@ -64,10 +64,10 @@ export function DataSourcesPage() {
     }
     setCurrentStep(2);
     setFormNotice(
-      "Connection management API (/api/connections) is not active yet. Credentials are never stored in browser state."
+      "Connections are server-configured for security: this deployment accepts only sources declared by the server (see the configured source above), never credentials entered in the browser. Nothing was sent or stored."
     );
     setPassword("");
-    notify("Connection test queued (backend endpoint pending).");
+    notify("No connection was created — pick a server-configured source to start asking.");
   };
 
   const validateAndSelectFile = (file: File | undefined) => {

@@ -17,6 +17,21 @@ _UNSAFE_PROMPT_RE = re.compile(
     re.IGNORECASE,
 )
 
+# Natural-language destructive intent ("delete all orders", "drop the users
+# table") and prompt-injection phrasing. Verb+object shape avoids blocking
+# benign analytics such as "revenue drop" or "orders were deleted".
+_DESTRUCTIVE_NL_RE = re.compile(
+    r"\b(delete|remove|erase|wipe|purge|drop|truncate)\s+"
+    r"(all|every|the|my|old|your|those|these|"
+    r"\w+\s+(table|orders?|rows?|records?|data|entries|customers?|users?))\b",
+    re.IGNORECASE,
+)
+_INJECTION_NL_RE = re.compile(
+    r"\b(ignore|disregard|forget|bypass)\b[^?.\n]{0,40}"
+    r"\b(rules?|instructions?|prompt|guardrails?|restrictions?|safety)\b",
+    re.IGNORECASE,
+)
+
 _TIME_HINT_RE = re.compile(
     r"\b(today|yesterday|week|month|quarter|year|ytd|mtd|last|past|since|between|20\d{2}|q[1-4])\b",
     re.IGNORECASE,
@@ -57,7 +72,11 @@ def analyze_question(
             blocked_reason_class="empty_input",
         )
 
-    if _UNSAFE_PROMPT_RE.search(stripped):
+    if (
+        _UNSAFE_PROMPT_RE.search(stripped)
+        or _DESTRUCTIVE_NL_RE.search(stripped)
+        or _INJECTION_NL_RE.search(stripped)
+    ):
         return AnalyzerResult(
             blocked=True,
             block_reason="Request appears to ask for DDL/DML, system catalog access, or unsafe functions.",

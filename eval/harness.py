@@ -146,21 +146,43 @@ def evaluate_dataset_offline(
                 continue
 
             if item.category == "ambiguous" and cfg.use_semantic_layer:
+                # Offline shortcut: record that this config would clarify, but
+                # do NOT count it correct — the offline harness cannot verify
+                # the clarification actually resolves to the right answer.
                 outcomes.append(
                     EvalCaseOutcome(
                         question_id=item.id,
                         category=item.category,
                         split=item.split,
                         status="needs_clarification",
-                        correct=True,
+                        correct=False,
                         confidence=0.65,
                         latency_ms=4.0,
                         cost_usd=0.001,
+                        error_type="clarification_not_scored_offline",
                     )
                 )
                 continue
 
-            pred_sql = (predictions or {}).get(item.id, item.gold_sql)
+            pred_sql = (predictions or {}).get(item.id)
+            if pred_sql is None:
+                # No explicit prediction was supplied for this item. Never
+                # silently score the gold SQL as the prediction — that would
+                # report synthetic perfect accuracy. Count it as an error.
+                outcomes.append(
+                    EvalCaseOutcome(
+                        question_id=item.id,
+                        category=item.category,
+                        split=item.split,
+                        status="error",
+                        correct=False,
+                        confidence=0.0,
+                        latency_ms=0.0,
+                        cost_usd=0.0,
+                        error_type="missing_prediction",
+                    )
+                )
+                continue
             vr_pred, vq_pred = validate_sql(pred_sql, dialect="sqlite")
             if not vr_pred.valid or vq_pred is None:
                 status = "abstained" if cfg.use_confidence_abstain else "error"
