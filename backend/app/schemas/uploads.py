@@ -14,6 +14,10 @@ class UploadColumnProfile(BaseModel):
     inferred_type: str
     null_count: int = Field(ge=0)
     null_pct: float = Field(ge=0.0, le=100.0)
+    # Additive (Track D D2): coercion outcome for this column.
+    converted_type: str = ""
+    conversion_failures: int = Field(default=0, ge=0)
+    date_ambiguous: bool = False
 
 
 class DatasetQualityProfile(BaseModel):

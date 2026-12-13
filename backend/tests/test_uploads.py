@@ -290,3 +290,87 @@ def test_upload_rejects_huge_spoofed_malformed_macros_and_zip_bombs(tmp_path: Pa
         )
         assert resp.status_code == 413
         assert resp.json()["code"] == "FILE_TOO_LARGE"
+
+
+def test_messy_headers_types_and_currency_coercion(tmp_path: Path) -> None:
+    """Preamble header detection, duplicate/empty headers, ₹/%/date/bool coercion."""
+    with _setup_app(tmp_path) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "messy@example.com", "full_name": "Messy", "password": "Password123!"},
+        )
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        ws_id = client.get("/api/workspaces", headers=headers).json()[0]["id"]
+
+        csv_text = (
+            "School Marks Export,,,,,,\n"
+            "Generated 2026-12-01,,,,,,\n"
+            "Roll No,విద్యార్థి పేరు,Maths (₹ Fees),Score %,Pass?,Exam Date, ,Maths (₹ Fees)\n"
+            "1,Asha,\"₹1,23,456\",85.5%,Yes,05/01/2026,,\"₹500\"\n"
+            "2,Ravi,\"₹2,000\",N/A,n,13/01/2026,,\"₹700\"\n"
+            "3,Meera,3000,72%,Y,20/01/2026,,900\n"
+        )
+        up = client.post(
+            f"/api/workspaces/{ws_id}/datasets/upload",
+            files={"file": ("marks.csv", csv_text.encode("utf-8"), "text/csv")},
+            headers=headers,
+        )
+        assert up.status_code == 201
+        ds_id = up.json()["id"]
+
+        prof = client.post(f"/api/workspaces/{ws_id}/datasets/{ds_id}/profile", headers=headers)
+        assert prof.status_code == 200, prof.text
+        body = prof.json()["profile"]
+        assert body["row_count"] == 3
+        cols = {c["original_name"]: c for c in body["columns"]}
+        assert "విద్యార్థి పేరు" in cols  # non-English header preserved as original
+        by_clean = {c["name"]: c for c in body["columns"]}
+        fees = by_clean["maths_fees"]
+        assert fees["converted_type"] == "number"
+        assert fees["original_name"] == "Maths (₹ Fees)"  # safe SQL identifier generated
+        assert cols["Score %"]["converted_type"] == "number"
+        assert cols["Score %"]["null_count"] == 1  # N/A became NULL
+        assert cols["Pass?"]["converted_type"] == "boolean"
+        assert cols["Exam Date"]["converted_type"] == "date"
+        assert cols["Exam Date"]["date_ambiguous"] is False  # 13/20 prove day-first
+
+        imp = client.post(
+            f"/api/workspaces/{ws_id}/datasets/{ds_id}/import",
+            json={"table_name": "marks"},
+            headers=headers,
+        )
+        assert imp.status_code == 200, imp.text
+        src_id = imp.json()["source_id"]
+        prof2 = client.post(f"/api/workspaces/{ws_id}/sources/{src_id}/profile", json={}, headers=headers)
+        assert prof2.status_code == 200
+        tables = {t["name"]: t for t in prof2.json()["tables"]}
+        assert "marks" in tables
+        assert tables["marks"]["row_count"] == 3
+
+
+def test_xlsx_imports_all_sheets_when_no_sheet_chosen(tmp_path: Path) -> None:
+    """Workbook import without a sheet choice stages every sheet as a table."""
+    with _setup_app(tmp_path) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "multi@example.com", "full_name": "Multi", "password": "Password123!"},
+        )
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        ws_id = client.get("/api/workspaces", headers=headers).json()[0]["id"]
+
+        up = client.post(
+            f"/api/workspaces/{ws_id}/datasets/upload",
+            files={"file": ("report.xlsx", _make_xlsx_bytes(), "application/octet-stream")},
+            headers=headers,
+        )
+        assert up.status_code == 201
+        ds_id = up.json()["id"]
+
+        imp = client.post(f"/api/workspaces/{ws_id}/datasets/{ds_id}/import", headers=headers)
+        assert imp.status_code == 200, imp.text
+        assert set(imp.json()["table_name"].split(",")) == {"summary", "sales"}
+        src_id = imp.json()["source_id"]
+
+        prof = client.post(f"/api/workspaces/{ws_id}/sources/{src_id}/profile", json={}, headers=headers)
+        assert prof.status_code == 200
+        assert {t["name"] for t in prof.json()["tables"]} == {"summary", "sales"}

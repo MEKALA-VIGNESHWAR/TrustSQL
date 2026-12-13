@@ -19,6 +19,161 @@ _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
 _NUMERIC_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
 _BINARY_MAGIC = (b"PK\x03\x04", b"MZ", b"\x7fELF", b"%PDF-")
 
+MAX_UPLOAD_ROWS = 1_000_000
+_NULL_TOKENS = {"", "n/a", "na", "n\\a", "-", "null", "none", "nil", "#n/a"}
+_BOOL_TRUE = {"y", "yes", "true"}
+_BOOL_FALSE = {"n", "no", "false"}
+_CURRENCY_SYMBOLS = ("₹", "$", "€", "£", "Rs.", "Rs")
+_SLASH_DATE_RE = re.compile(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$")
+
+
+def detect_header_row(rows: list[list[Any]], scan_rows: int = 5) -> int:
+    """Pick the most header-like row index within the first rows.
+
+    Scores rows by distinct non-empty string cells; ties go to the earliest
+    row so ordinary files (header in row 0) are unaffected.
+    """
+    def _label_like(cell: Any) -> bool:
+        text = str(cell).strip()
+        if not text or len(text) > 60:
+            return False
+        if _NUMERIC_RE.match(text.replace(",", "")):
+            return False
+        if _SLASH_DATE_RE.match(text):
+            return False
+        return any(ch.isalpha() for ch in text)
+
+    best_idx, best_score = 0, -1.0
+    for idx, row in enumerate(rows[:scan_rows]):
+        cells = [c for c in row if c is not None and str(c).strip() != ""]
+        if not cells:
+            continue
+        labels = sum(1 for c in cells if _label_like(c))
+        distinct = len({str(c).strip().lower() for c in cells})
+        score = labels * 2 + distinct
+        if score > best_score:
+            best_idx, best_score = idx, score
+    return best_idx
+
+
+def _is_text_series(series: pd.Series) -> bool:
+    """Return True for object/string dtypes (incl. pandas' new ``str`` dtype)."""
+    return series.dtype == object or str(series.dtype) in ("string", "str")
+
+
+def _is_null_token(value: Any) -> bool:
+    """Return True for spreadsheet null spellings (N/A, -, empty, ...)."""
+    return value is None or (isinstance(value, str) and value.strip().lower() in _NULL_TOKENS)
+
+
+def _clean_numeric_token(value: Any) -> str | None:
+    """Normalize a currency/percent-formatted token to a plain number string."""
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    for symbol in _CURRENCY_SYMBOLS:
+        text = text.replace(symbol, "")
+    text = text.strip()
+    negative = text.startswith("(") and text.endswith(")")
+    if negative:
+        text = text[1:-1].strip()
+    text = text.replace(",", "").replace(" ", "")
+    if not _NUMERIC_RE.match(text):
+        return None
+    return f"-{text[1:]}" if negative and not text.startswith("-") else text
+
+
+def infer_and_coerce_types(df: pd.DataFrame) -> dict[int, dict[str, Any]]:
+    """Infer and apply safe column conversions; never silently coerce.
+
+    Returns per-column coercion reports keyed by column name. Columns whose
+    values do not overwhelmingly match a target type are left untouched.
+    """
+    report: dict[int, dict[str, Any]] = {}
+    for pos, col in enumerate(df.columns):
+        series = df.iloc[:, pos]
+        if not _is_text_series(series):
+            continue
+        # Work in object dtype so converted numbers/dates/bools can be stored.
+        if str(series.dtype) != "object":
+            series = series.astype(object)
+            df.isetitem(pos, series)
+        # Normalize null spellings (empty, N/A, ...) to None for every text
+        # column so null counts and downstream types are consistent.
+        normalized = series.map(lambda v: None if _is_null_token(v) else v)
+        if not normalized.equals(series):
+            df.isetitem(pos, normalized)
+            series = df.iloc[:, pos]
+        values = [v for v in series.tolist() if not _is_null_token(v)]
+        if not values:
+            continue
+        info: dict[str, Any] = {
+            "converted_type": "",
+            "conversion_failures": 0,
+            "date_ambiguous": False,
+        }
+        lowered = [str(v).strip().lower() for v in values]
+        # Booleans: Y/N, Yes/No, true/false (only when near-total coverage).
+        bool_hits = sum(1 for v in lowered if v in _BOOL_TRUE or v in _BOOL_FALSE)
+        if bool_hits / len(values) >= 0.9:
+            df.isetitem(pos, series.map(
+                lambda v: None
+                if _is_null_token(v)
+                else str(v).strip().lower() in _BOOL_TRUE
+            ))
+            info["converted_type"] = "boolean"
+            report[pos] = info
+            continue
+        # Percentages and currency/plain numbers (per-cell map, aligned).
+        def _to_number(v: Any) -> float | None:
+            if _is_null_token(v):
+                return None
+            if isinstance(v, bool):
+                return None
+            if isinstance(v, (int, float)):
+                return float(v)
+            if isinstance(v, str) and v.strip().endswith("%"):
+                parsed = _clean_numeric_token(v.strip()[:-1])
+                return float(parsed) / 100.0 if parsed is not None else None
+            parsed = _clean_numeric_token(v) if isinstance(v, str) else None
+            return float(parsed) if parsed is not None else None
+
+        numeric_ok = sum(1 for v in values if _to_number(v) is not None)
+        if numeric_ok / len(values) >= 0.9:
+            failures = sum(
+                1 for v in values if not _is_null_token(v) and _to_number(v) is None
+            )
+            df.isetitem(pos, series.map(_to_number))
+            info["converted_type"] = "number"
+            info["conversion_failures"] = failures
+            report[pos] = info
+            continue
+        # Dates with day-first/month-first evidence detection.
+        dayfirst_evidence = monthfirst_evidence = False
+        for v in values:
+            match = _SLASH_DATE_RE.match(str(v).strip())
+            if match:
+                first, second = int(match.group(1)), int(match.group(2))
+                if first > 12:
+                    dayfirst_evidence = True
+                elif second > 12:
+                    monthfirst_evidence = True
+        parsed_dates = pd.to_datetime(
+            series.map(lambda v: None if _is_null_token(v) else v),
+            errors="coerce",
+            dayfirst=dayfirst_evidence and not monthfirst_evidence,
+            format="mixed",
+        )
+        date_ok = int(parsed_dates.notna().sum())
+        non_null = int(series.map(lambda v: not _is_null_token(v)).sum())
+        if non_null and date_ok / non_null >= 0.9:
+            df.isetitem(pos, parsed_dates)
+            info["converted_type"] = "date"
+            info["conversion_failures"] = non_null - date_ok
+            info["date_ambiguous"] = dayfirst_evidence and monthfirst_evidence
+            report[pos] = info
+    return report
+
 
 def sanitize_identifier(raw: str, fallback: str = "col") -> str:
     """Sanitize a filename, sheet, or column header into a safe SQL identifier."""
@@ -176,11 +331,21 @@ def parse_upload_dataframe(
 
     if df.empty or len(df.columns) == 0:
         raise AppError(code="EMPTY_FILE", message="Dataset contains no rows or columns.", status_code=400)
+    if len(df) > MAX_UPLOAD_ROWS:
+        raise AppError(
+            code="FILE_TOO_LARGE",
+            message=f"File has more than {MAX_UPLOAD_ROWS} rows (the supported limit).",
+            status_code=413,
+        )
 
     # Neutralize formula-injection strings in object/string columns
-    for col in df.columns:
-        if df[col].dtype == object or str(df[col].dtype) == "string":
-            df[col] = df[col].map(sanitize_cell_value)
+    for pos in range(len(df.columns)):
+        if _is_text_series(df.iloc[:, pos]):
+            df.iloc[:, pos] = df.iloc[:, pos].map(sanitize_cell_value)
+
+    # Type inference/coercion (currency, %, dates, booleans, N/A -> NULL),
+    # with per-column failure counts reported to the user — never silent.
+    df.attrs["coercion"] = infer_and_coerce_types(df)
     return df
 
 
@@ -201,7 +366,28 @@ def _parse_csv_with_encoding_fallback(file_path: Path) -> pd.DataFrame:
             status_code=400,
         )
     try:
-        return pd.read_csv(io.StringIO(text_data))
+        # Stdlib csv reader: tolerant of ragged rows (common in messy exports),
+        # streamed with a hard row cap instead of loading via the C parser.
+        import csv as _csv
+
+        rows: list[list[Any]] = []
+        for row in _csv.reader(io.StringIO(text_data)):
+            rows.append(row)
+            if len(rows) > MAX_UPLOAD_ROWS + 5:
+                raise AppError(
+                    code="FILE_TOO_LARGE",
+                    message=f"File has more than {MAX_UPLOAD_ROWS} rows (the supported limit).",
+                    status_code=413,
+                )
+        if not rows:
+            raise AppError(code="EMPTY_FILE", message="Dataset contains no rows.", status_code=400)
+        width = max(len(r) for r in rows)
+        padded = [list(r) + [""] * (width - len(r)) for r in rows]
+        header_idx = detect_header_row(padded)
+        frame = pd.DataFrame(padded[header_idx + 1 :], columns=padded[header_idx])
+        return frame
+    except AppError:
+        raise
     except (pd.errors.ParserError, pd.errors.EmptyDataError, ValueError) as exc:
         raise AppError(
             code="MALFORMED_FILE",
@@ -235,14 +421,24 @@ def _parse_xlsx_values_only(file_path: Path, sheet_name: str | None) -> pd.DataF
             status_code=400,
         ) from exc
 
-    if len(rows) < 2:
+    if len(rows) > MAX_UPLOAD_ROWS + 5:
+        raise AppError(
+            code="FILE_TOO_LARGE",
+            message=f"File has more than {MAX_UPLOAD_ROWS} rows (the supported limit).",
+            status_code=413,
+        )
+    header_idx = detect_header_row([list(r) for r in rows])
+    data_rows = rows[header_idx + 1 :]
+    if not data_rows:
         raise AppError(
             code="EMPTY_FILE",
             message="Selected sheet must contain a header row and at least one data row.",
             status_code=400,
         )
-    headers = [str(h) if h is not None else f"col_{i + 1}" for i, h in enumerate(rows[0])]
-    return pd.DataFrame(rows[1:], columns=headers)
+    headers = [
+        str(h) if h is not None else f"col_{i + 1}" for i, h in enumerate(rows[header_idx])
+    ]
+    return pd.DataFrame(data_rows, columns=headers)
 
 
 def build_quality_profile(df: pd.DataFrame) -> DatasetQualityProfile:
@@ -251,11 +447,13 @@ def build_quality_profile(df: pd.DataFrame) -> DatasetQualityProfile:
     row_count = len(df)
     duplicate_rows = int(df.duplicated().sum()) if row_count > 0 else 0
 
+    coercion: dict[Any, dict[str, Any]] = df.attrs.get("coercion", {})
     col_profiles: list[UploadColumnProfile] = []
-    for orig, clean in zip(df.columns, sanitized_cols, strict=False):
-        series = df[orig]
+    for pos, (orig, clean) in enumerate(zip(df.columns, sanitized_cols, strict=False)):
+        series = df.iloc[:, pos]
         null_count = int(series.isna().sum())
         null_pct = round((null_count / row_count) * 100.0, 2) if row_count > 0 else 0.0
+        info = coercion.get(pos, {})
         col_profiles.append(
             UploadColumnProfile(
                 name=clean,
@@ -263,6 +461,9 @@ def build_quality_profile(df: pd.DataFrame) -> DatasetQualityProfile:
                 inferred_type=str(series.dtype),
                 null_count=null_count,
                 null_pct=null_pct,
+                converted_type=str(info.get("converted_type", "")),
+                conversion_failures=int(info.get("conversion_failures", 0)),
+                date_ambiguous=bool(info.get("date_ambiguous", False)),
             )
         )
     return DatasetQualityProfile(

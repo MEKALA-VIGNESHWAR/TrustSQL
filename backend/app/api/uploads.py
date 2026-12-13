@@ -212,24 +212,57 @@ def import_dataset(
 ) -> DatasetResponse:
     """Import dataset into isolated workspace staging and register a read-only DataSource."""
     ds = _get_dataset(db, workspace.id, dataset_id)
-    sheet = payload.sheet_name if payload and payload.sheet_name else (ds.selected_sheet or None)
+    explicit_sheet = payload.sheet_name if payload and payload.sheet_name else None
     desired_table = (
         payload.table_name
         if payload and payload.table_name
         else Path(ds.original_filename).stem
     )
 
-    df = parse_upload_dataframe(Path(ds.file_path), ds.file_type, sheet_name=sheet)
-    profile = build_quality_profile(df)
+    # Sheets to import: an explicit choice imports one sheet; otherwise an
+    # XLSX workbook imports ALL sheets (one staged table per sheet).
+    if ds.file_type == "xlsx" and not explicit_sheet:
+        try:
+            all_sheets = json.loads(ds.sheet_names_json)
+        except (TypeError, ValueError):
+            all_sheets = []
+        sheets_to_import: list[str | None] = list(all_sheets) or [None]
+    else:
+        sheets_to_import = [explicit_sheet or (ds.selected_sheet or None)]
+
     rw_engine, staging_schema, ro_dialect, ro_dsn = _get_staging_target(
         settings, workspace.id, ds.id
     )
-    clean_table = import_dataframe_to_staging(
-        df=df,
-        engine=rw_engine,
-        table_name=desired_table,
-        staging_schema=staging_schema or None,
-    )
+    clean_tables: list[str] = []
+    profile = None
+    used_table_names: set[str] = set()
+    for sheet in sheets_to_import:
+        df = parse_upload_dataframe(Path(ds.file_path), ds.file_type, sheet_name=sheet)
+        if profile is None:
+            profile = build_quality_profile(df)
+        table_base = desired_table if sheet is None or len(sheets_to_import) == 1 else str(sheet)
+        clean_table = import_dataframe_to_staging(
+            df=df,
+            engine=rw_engine,
+            table_name=table_base,
+            staging_schema=staging_schema or None,
+        )
+        # Colliding sanitized sheet names get a numeric suffix instead of
+        # silently replacing an earlier sheet's table.
+        if clean_table in used_table_names:
+            suffix = 2
+            while f"{clean_table}_{suffix}" in used_table_names:
+                suffix += 1
+            clean_table = import_dataframe_to_staging(
+                df=df,
+                engine=rw_engine,
+                table_name=f"{clean_table}_{suffix}",
+                staging_schema=staging_schema or None,
+            )
+        used_table_names.add(clean_table)
+        clean_tables.append(clean_table)
+    assert profile is not None
+    clean_table = clean_tables[0]
 
     # Register and verify through the exact same read-only DataAdapter pipeline
     adapter = build_adapter(
@@ -261,8 +294,8 @@ def import_dataset(
     db.add(src)
     db.flush()
 
-    ds.selected_sheet = sheet or ""
-    ds.table_name = clean_table
+    ds.selected_sheet = str(sheets_to_import[0] or "")
+    ds.table_name = ",".join(clean_tables)
     ds.staging_schema = staging_schema
     ds.source_id = src.id
     ds.row_count = profile.row_count
@@ -287,11 +320,13 @@ def delete_dataset(
     ds = _get_dataset(db, workspace.id, dataset_id)
     if ds.table_name:
         rw_engine, staging_schema, _, _ = _get_staging_target(settings, workspace.id, ds.id)
-        drop_staging_table(
-            engine=rw_engine,
-            table_name=ds.table_name,
-            staging_schema=ds.staging_schema or staging_schema,
-        )
+        for staged_table in ds.table_name.split(","):
+            if staged_table.strip():
+                drop_staging_table(
+                    engine=rw_engine,
+                    table_name=staged_table.strip(),
+                    staging_schema=ds.staging_schema or staging_schema,
+                )
 
     if ds.source_id:
         src = db.get(DataSource, ds.source_id)
