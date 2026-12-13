@@ -16,6 +16,10 @@ class ColumnProfile(BaseModel):
     null_pct: float = Field(ge=0.0, le=100.0)
     unique_pct: float = Field(ge=0.0, le=100.0)
     sample_values: list[str] = Field(default_factory=list)
+    # Additive (Track D D2/D3): human-readable name + discovered role.
+    display_name: str = ""
+    column_role: Literal["measure", "dimension", "date", "identifier", "text"] = "text"
+    pk_candidate: bool = False
 
 
 class TableProfile(BaseModel):
@@ -25,6 +29,8 @@ class TableProfile(BaseModel):
     schema_name: str = "public"
     row_count: int = Field(ge=0)
     columns: list[ColumnProfile] = Field(default_factory=list)
+    # Additive (Track D D3): discovered table role.
+    table_role: Literal["fact", "dimension"] = "dimension"
 
 
 class RelationshipProfile(BaseModel):
