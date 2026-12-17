@@ -1,4 +1,5 @@
 import {
+  useEffect,
   useState,
   type ChangeEvent,
   type DragEvent,
@@ -17,7 +18,10 @@ import {
 import { useNavigate } from "react-router-dom";
 import {
   confirmZipRelationships,
+  listDatasets,
+  uploadSingleDataset,
   uploadZipDataset,
+  type DatasetRecord,
   type DetectedRelationship,
   type ZipUploadResult,
 } from "@/api/uploads";
@@ -65,10 +69,16 @@ export function DataSourcesPage() {
   const [rawSelectedFile, setRawSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [zipUploading, setZipUploading] = useState(false);
+  const [singleUploading, setSingleUploading] = useState(false);
+  const [uploadedDatasets, setUploadedDatasets] = useState<DatasetRecord[]>([]);
   const [zipResult, setZipResult] = useState<ZipUploadResult | null>(null);
   const [reviewedRels, setReviewedRels] = useState<DetectedRelationship[]>([]);
   const [relsSaved, setRelsSaved] = useState(false);
   const [savingRels, setSavingRels] = useState(false);
+
+  useEffect(() => {
+    void listDatasets().then((items) => setUploadedDatasets(items));
+  }, []);
 
   const handleDbSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -114,6 +124,25 @@ export function DataSourcesPage() {
     setZipResult(null);
     setRelsSaved(false);
     setCurrentStep(3);
+  };
+
+  const handleSingleUpload = async () => {
+    if (!rawSelectedFile) return;
+    setSingleUploading(true);
+    setFileError(null);
+    try {
+      const record = await uploadSingleDataset(rawSelectedFile);
+      setUploadedDatasets((prev) => [record, ...prev.filter((d) => d.id !== record.id)]);
+      setCurrentStep(4);
+      notify(`Uploaded and analyzed ${record.original_filename}.`, "success");
+      navigate(`/datasets/${record.id}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Dataset upload failed.";
+      setFileError(msg);
+      notify(msg);
+    } finally {
+      setSingleUploading(false);
+    }
   };
 
   const handleZipImport = async () => {
@@ -415,8 +444,48 @@ export function DataSourcesPage() {
                     {zipUploading ? "Extracting & Profiling..." : "Extract & Analyze ZIP"}
                   </Button>
                 ) : (
-                  <Badge variant="info">Ready for import API</Badge>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={singleUploading}
+                    onClick={() => void handleSingleUpload()}
+                  >
+                    {singleUploading ? "Uploading & Analyzing..." : "Upload & Analyze"}
+                  </Button>
                 )}
+              </div>
+            ) : null}
+
+            {uploadedDatasets.length > 0 ? (
+              <div className="space-y-2 border-t border-border pt-4">
+                <h3 className="text-small font-semibold text-text">
+                  Uploaded Datasets ({uploadedDatasets.length})
+                </h3>
+                <ul className="space-y-2">
+                  {uploadedDatasets.map((ds) => (
+                    <li
+                      key={ds.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface-2/40 px-3.5 py-2.5 text-caption"
+                    >
+                      <div>
+                        <div className="font-medium text-text">{ds.original_filename}</div>
+                        <div className="text-text-muted">
+                          {ds.file_type.toUpperCase()} · {ds.row_count.toLocaleString()} rows ·{" "}
+                          {ds.status}
+                        </div>
+                      </div>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigate(`/datasets/${ds.id}`)}
+                      >
+                        View Analytics
+                        <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 

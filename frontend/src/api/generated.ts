@@ -788,6 +788,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Detail
+         * @description Return dataset metadata, persisted analytics, and initial preview page.
+         */
+        get: operations["get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Dataset
+         * @description Delete dataset, drop its staging table, remove uploaded file, and clean source.
+         */
+        delete: operations["delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/analytics/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Dataset Analytics
+         * @description Recompute and persist dataset analytics from the stored uploaded file.
+         */
+        post: operations["refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Preview
+         * @description Return searchable, paginated preview rows for an uploaded dataset.
+         */
+        get: operations["get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/datasets/{dataset_id}/profile": {
         parameters: {
             query?: never;
@@ -823,26 +887,6 @@ export interface paths {
          */
         post: operations["import_dataset_api_workspaces__workspace_id__datasets__dataset_id__import_post"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post?: never;
-        /**
-         * Delete Dataset
-         * @description Delete dataset, drop its staging table, remove uploaded file, and clean source.
-         */
-        delete: operations["delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1055,6 +1099,30 @@ export interface components {
             cancelled: boolean;
         };
         /**
+         * CategoricalColumnStats
+         * @description Frequency distribution for a categorical/text column.
+         */
+        CategoricalColumnStats: {
+            /** Column */
+            column: string;
+            /** Unique Count */
+            unique_count: number;
+            /** Top Values */
+            top_values?: components["schemas"]["CategoryFrequency"][];
+        };
+        /**
+         * CategoryFrequency
+         * @description Frequency and share of one categorical value.
+         */
+        CategoryFrequency: {
+            /** Value */
+            value: string;
+            /** Count */
+            count: number;
+            /** Pct */
+            pct: number;
+        };
+        /**
          * ClarificationOption
          * @description Selectable clarification option presented to the user.
          */
@@ -1117,6 +1185,16 @@ export interface components {
             effect: string;
         };
         /**
+         * CorrelationMatrix
+         * @description Pearson correlation matrix across numerical columns.
+         */
+        CorrelationMatrix: {
+            /** Columns */
+            columns?: string[];
+            /** Matrix */
+            matrix?: number[][];
+        };
+        /**
          * DataSourceRegisterRequest
          * @description Payload for POST /api/workspaces/{workspace_id}/sources.
          */
@@ -1170,6 +1248,70 @@ export interface components {
             schema_changed: boolean;
         };
         /**
+         * DatasetAnalytics
+         * @description Complete statistical, categorical, correlation, and overview analytics.
+         */
+        DatasetAnalytics: {
+            /** File Name */
+            file_name: string;
+            /** File Size Bytes */
+            file_size_bytes: number;
+            /** Row Count */
+            row_count: number;
+            /** Column Count */
+            column_count: number;
+            /** Duplicate Rows */
+            duplicate_rows: number;
+            /** Total Null Cells */
+            total_null_cells: number;
+            /**
+             * Chunked Streaming
+             * @default false
+             */
+            chunked_streaming: boolean;
+            /** Columns */
+            columns?: components["schemas"]["DatasetColumnOverview"][];
+            /** Numeric Stats */
+            numeric_stats?: components["schemas"]["NumericColumnStats"][];
+            /** Categorical Stats */
+            categorical_stats?: components["schemas"]["CategoricalColumnStats"][];
+            correlation?: components["schemas"]["CorrelationMatrix"] | null;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+        };
+        /**
+         * DatasetColumnOverview
+         * @description Per-column overview combining type, nulls, and uniqueness.
+         */
+        DatasetColumnOverview: {
+            /** Name */
+            name: string;
+            /** Original Name */
+            original_name: string;
+            /** Data Type */
+            data_type: string;
+            /** Null Count */
+            null_count: number;
+            /** Null Pct */
+            null_pct: number;
+            /** Unique Count */
+            unique_count: number;
+            /** Unique Pct */
+            unique_pct: number;
+        };
+        /**
+         * DatasetDetailResponse
+         * @description Full dataset record, computed analytics, and initial preview page.
+         */
+        DatasetDetailResponse: {
+            dataset: components["schemas"]["DatasetResponse"];
+            analytics?: components["schemas"]["DatasetAnalytics"] | null;
+            preview?: components["schemas"]["DatasetPreviewResponse"] | null;
+        };
+        /**
          * DatasetImportRequest
          * @description Parameters for importing a profiled dataset into workspace staging.
          */
@@ -1178,6 +1320,26 @@ export interface components {
             sheet_name?: string | null;
             /** Table Name */
             table_name?: string | null;
+        };
+        /**
+         * DatasetPreviewResponse
+         * @description Paginated, searchable preview rows for an uploaded dataset.
+         */
+        DatasetPreviewResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Columns */
+            columns?: string[];
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[];
+            /** Total Rows */
+            total_rows: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
         };
         /**
          * DatasetProfileRequest
@@ -1236,6 +1398,11 @@ export interface components {
             source_id?: string | null;
             /** Status */
             status: string;
+            /**
+             * File Size Bytes
+             * @default 0
+             */
+            file_size_bytes: number;
             /**
              * Row Count
              * @default 0
@@ -1404,6 +1571,20 @@ export interface components {
             version: string;
         };
         /**
+         * HistogramBin
+         * @description Histogram bin for a numerical column.
+         */
+        HistogramBin: {
+            /** Label */
+            label: string;
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Count */
+            count: number;
+        };
+        /**
          * HistoryItem
          * @description Summary item in paginated query history.
          */
@@ -1524,6 +1705,37 @@ export interface components {
              * @default
              */
             reason: string;
+        };
+        /**
+         * NumericColumnStats
+         * @description Summary statistics and distribution for a numerical column.
+         */
+        NumericColumnStats: {
+            /** Column */
+            column: string;
+            /** Count */
+            count: number;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Mean */
+            mean?: number | null;
+            /** Median */
+            median?: number | null;
+            /** Std */
+            std?: number | null;
+            /** Q1 */
+            q1?: number | null;
+            /** Q3 */
+            q3?: number | null;
+            /**
+             * Outlier Count
+             * @default 0
+             */
+            outlier_count: number;
+            /** Histogram */
+            histogram?: components["schemas"]["HistogramBin"][];
         };
         /**
          * PinCreateRequest
@@ -3599,6 +3811,144 @@ export interface operations {
             };
         };
     };
+    get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetAnalytics"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get: {
+        parameters: {
+            query?: {
+                search?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     profile_dataset_api_workspaces__workspace_id__datasets__dataset_id__profile_post: {
         parameters: {
             query?: never;
@@ -3663,38 +4013,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["DatasetResponse"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path: {
-                dataset_id: string;
-                workspace_id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

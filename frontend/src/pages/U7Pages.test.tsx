@@ -4,6 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastProvider } from "@/components/Toast";
 import { DataExplorerPage } from "@/pages/DataExplorerPage";
+import { DatasetDetailsPage } from "@/pages/DatasetDetailsPage";
 import { DataSourcesPage } from "@/pages/DataSourcesPage";
 
 function wrap(ui: React.ReactNode) {
@@ -100,5 +101,136 @@ describe("U7 DataSourcesPage & DataExplorerPage", () => {
     fireEvent.change(descInput, { target: { value: "Active retail SKUs" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(screen.getByText("Active retail SKUs")).toBeInTheDocument();
+  });
+
+  it("renders DatasetDetailsPage analytics, correlation heatmap, and preview from backend API", async () => {
+    if (typeof globalThis.ResizeObserver === "undefined") {
+      globalThis.ResizeObserver = class ResizeObserver {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      };
+    }
+    const mockFetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/workspaces/ws_1/datasets/ds_1")) {
+        return new Response(
+          JSON.stringify({
+            dataset: {
+              id: "ds_1",
+              workspace_id: "ws_1",
+              original_filename: "sales_metrics.csv",
+              file_type: "csv",
+              table_name: "",
+              source_id: null,
+              status: "analyzed",
+              file_size_bytes: 2048,
+              row_count: 10,
+              created_at: "2026-12-17T00:00:00Z",
+            },
+            analytics: {
+              file_name: "sales_metrics.csv",
+              file_size_bytes: 2048,
+              row_count: 10,
+              column_count: 3,
+              duplicate_rows: 1,
+              total_null_cells: 2,
+              chunked_streaming: false,
+              columns: [
+                {
+                  name: "region",
+                  original_name: "region",
+                  data_type: "string",
+                  null_count: 1,
+                  null_pct: 10,
+                  unique_count: 3,
+                  unique_pct: 33.3,
+                },
+                {
+                  name: "amount",
+                  original_name: "amount",
+                  data_type: "float64",
+                  null_count: 0,
+                  null_pct: 0,
+                  unique_count: 9,
+                  unique_pct: 90,
+                },
+              ],
+              numeric_stats: [
+                {
+                  column: "amount",
+                  count: 10,
+                  min: 10,
+                  max: 500,
+                  mean: 110,
+                  median: 45,
+                  std: 140,
+                  q1: 20,
+                  q3: 100,
+                  outlier_count: 1,
+                  histogram: [{ label: "10–500", low: 10, high: 500, count: 10 }],
+                },
+              ],
+              categorical_stats: [
+                {
+                  column: "region",
+                  unique_count: 3,
+                  top_values: [{ value: "North", count: 5, pct: 50 }],
+                },
+              ],
+              correlation: {
+                columns: ["amount", "qty"],
+                matrix: [
+                  [1.0, 0.95],
+                  [0.95, 1.0],
+                ],
+              },
+              computed_at: "2026-12-17T00:00:00Z",
+            },
+            preview: {
+              dataset_id: "ds_1",
+              columns: ["region", "amount"],
+              rows: [{ region: "North", amount: 100 }],
+              total_rows: 10,
+              page: 1,
+              page_size: 25,
+            },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      if (url.includes("/api/workspaces")) {
+        return new Response(JSON.stringify([{ id: "ws_1" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response("{}", { status: 404 });
+    });
+
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const { Route, Routes } = await import("react-router-dom");
+    render(
+      <MemoryRouter initialEntries={["/datasets/ds_1"]}>
+        <QueryClientProvider client={queryClient}>
+          <ToastProvider>
+            <Routes>
+              <Route path="/datasets/:datasetId" element={<DatasetDetailsPage />} />
+            </Routes>
+          </ToastProvider>
+        </QueryClientProvider>
+      </MemoryRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("sales_metrics.csv")).toBeInTheDocument();
+    });
+    expect(screen.getByText("2.0 KB")).toBeInTheDocument();
+    expect(screen.getByText("Correlation Heatmap (Pearson)")).toBeInTheDocument();
+    expect(screen.getAllByText("0.95")).toHaveLength(2);
+    expect(screen.getByText("Data Preview")).toBeInTheDocument();
+    mockFetch.mockRestore();
   });
 });

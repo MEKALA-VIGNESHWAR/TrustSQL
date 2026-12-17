@@ -1,7 +1,7 @@
 """Pydantic schemas for file uploads, data-quality profiling, and staging import."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -43,6 +43,7 @@ class DatasetResponse(BaseModel):
     staging_schema: str = ""
     source_id: str | None = None
     status: str
+    file_size_bytes: int = 0
     row_count: int = 0
     profile: DatasetQualityProfile | None = None
     created_at: datetime
@@ -105,3 +106,99 @@ class ZipRelationshipReviewRequest(BaseModel):
     """Confirm, edit, or reject detected relationships for a ZIP dataset."""
 
     relationships: list[ReviewedRelationship] = Field(default_factory=list)
+
+
+class HistogramBin(BaseModel):
+    """Histogram bin for a numerical column."""
+
+    label: str
+    low: float
+    high: float
+    count: int = Field(ge=0)
+
+
+class NumericColumnStats(BaseModel):
+    """Summary statistics and distribution for a numerical column."""
+
+    column: str
+    count: int = Field(ge=0)
+    min: float | None = None
+    max: float | None = None
+    mean: float | None = None
+    median: float | None = None
+    std: float | None = None
+    q1: float | None = None
+    q3: float | None = None
+    outlier_count: int = Field(default=0, ge=0)
+    histogram: list[HistogramBin] = Field(default_factory=list)
+
+
+class CategoryFrequency(BaseModel):
+    """Frequency and share of one categorical value."""
+
+    value: str
+    count: int = Field(ge=0)
+    pct: float = Field(ge=0.0, le=100.0)
+
+
+class CategoricalColumnStats(BaseModel):
+    """Frequency distribution for a categorical/text column."""
+
+    column: str
+    unique_count: int = Field(ge=0)
+    top_values: list[CategoryFrequency] = Field(default_factory=list)
+
+
+class CorrelationMatrix(BaseModel):
+    """Pearson correlation matrix across numerical columns."""
+
+    columns: list[str] = Field(default_factory=list)
+    matrix: list[list[float]] = Field(default_factory=list)
+
+
+class DatasetColumnOverview(BaseModel):
+    """Per-column overview combining type, nulls, and uniqueness."""
+
+    name: str
+    original_name: str
+    data_type: str
+    null_count: int = Field(ge=0)
+    null_pct: float = Field(ge=0.0, le=100.0)
+    unique_count: int = Field(ge=0)
+    unique_pct: float = Field(ge=0.0, le=100.0)
+
+
+class DatasetAnalytics(BaseModel):
+    """Complete statistical, categorical, correlation, and overview analytics."""
+
+    file_name: str
+    file_size_bytes: int = Field(ge=0)
+    row_count: int = Field(ge=0)
+    column_count: int = Field(ge=0)
+    duplicate_rows: int = Field(ge=0)
+    total_null_cells: int = Field(ge=0)
+    chunked_streaming: bool = False
+    columns: list[DatasetColumnOverview] = Field(default_factory=list)
+    numeric_stats: list[NumericColumnStats] = Field(default_factory=list)
+    categorical_stats: list[CategoricalColumnStats] = Field(default_factory=list)
+    correlation: CorrelationMatrix | None = None
+    computed_at: datetime
+
+
+class DatasetPreviewResponse(BaseModel):
+    """Paginated, searchable preview rows for an uploaded dataset."""
+
+    dataset_id: str
+    columns: list[str] = Field(default_factory=list)
+    rows: list[dict[str, Any]] = Field(default_factory=list)
+    total_rows: int = Field(ge=0)
+    page: int = Field(ge=1)
+    page_size: int = Field(ge=1)
+
+
+class DatasetDetailResponse(BaseModel):
+    """Full dataset record, computed analytics, and initial preview page."""
+
+    dataset: DatasetResponse
+    analytics: DatasetAnalytics | None = None
+    preview: DatasetPreviewResponse | None = None

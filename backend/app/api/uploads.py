@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Annotated, Literal, cast
 from uuid import uuid4
 
-from fastapi import APIRouter, Body, Depends, File, Response, UploadFile, status
+from fastapi import APIRouter, Body, Depends, File, Query, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -16,6 +16,7 @@ from app.api.schema import _index_profile_for_retrieval
 from app.api.sources import build_adapter
 from app.config import Settings, get_settings
 from app.core.crypto import encrypt_secret
+from app.core.dataset_analytics import compute_dataset_analytics, query_dataset_preview
 from app.core.errors import AppError
 from app.core.profiler import profile_source
 from app.core.semantic import bootstrap_semantic_draft
@@ -40,7 +41,10 @@ from app.db.session import get_db, get_engine
 from app.schemas.schema import RelationshipProfile, TableProfile
 from app.schemas.semantic import SemanticLayerPayload, SemanticRelationshipDef
 from app.schemas.uploads import (
+    DatasetAnalytics,
+    DatasetDetailResponse,
     DatasetImportRequest,
+    DatasetPreviewResponse,
     DatasetProfileRequest,
     DatasetQualityProfile,
     DatasetResponse,
@@ -85,6 +89,7 @@ def _to_dataset_response(ds: UploadedDataset) -> DatasetResponse:
         staging_schema=ds.staging_schema,
         source_id=ds.source_id,
         status=ds.status,
+        file_size_bytes=ds.file_size_bytes,
         row_count=ds.row_count,
         profile=profile,
         created_at=ds.created_at,
@@ -181,11 +186,144 @@ def upload_dataset(
         sheet_names_json=json.dumps(sheet_names),
         selected_sheet=sheet_names[0] if sheet_names else "",
         status="uploaded",
+        file_size_bytes=len(raw_bytes),
     )
+
+    try:
+        analytics = compute_dataset_analytics(
+            stored_path,
+            file_type=file_type,
+            original_filename=filename[:255],
+            file_size_bytes=len(raw_bytes),
+            sheet_name=ds.selected_sheet or None,
+        )
+        ds.row_count = analytics.row_count
+        ds.analytics_json = analytics.model_dump_json()
+        ds.status = "analyzed"
+    except AppError:
+        stored_path.unlink(missing_ok=True)
+        raise
+
     db.add(ds)
     db.commit()
     db.refresh(ds)
     return _to_dataset_response(ds)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/datasets/{dataset_id}",
+    response_model=DatasetDetailResponse,
+)
+def get_dataset_detail(
+    dataset_id: str,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> DatasetDetailResponse:
+    """Return dataset metadata, persisted analytics, and initial preview page."""
+    ds = _get_dataset(db, workspace.id, dataset_id)
+    raw_analytics = json.loads(ds.analytics_json or "{}")
+    analytics = (
+        DatasetAnalytics.model_validate(raw_analytics) if raw_analytics else None
+    )
+
+    if analytics is None and ds.file_type in ("csv", "xlsx", "json"):
+        file_path = Path(ds.file_path)
+        if file_path.is_file():
+            analytics = compute_dataset_analytics(
+                file_path,
+                file_type=ds.file_type,
+                original_filename=ds.original_filename,
+                file_size_bytes=ds.file_size_bytes or file_path.stat().st_size,
+                sheet_name=ds.selected_sheet or None,
+            )
+            ds.analytics_json = analytics.model_dump_json()
+            ds.row_count = analytics.row_count
+            db.add(ds)
+            db.commit()
+            db.refresh(ds)
+
+    preview: DatasetPreviewResponse | None = None
+    file_path = Path(ds.file_path)
+    if ds.file_type in ("csv", "xlsx", "json") and file_path.is_file():
+        preview = query_dataset_preview(
+            file_path,
+            file_type=ds.file_type,
+            dataset_id=ds.id,
+            sheet_name=ds.selected_sheet or None,
+            page=1,
+            page_size=25,
+        )
+
+    return DatasetDetailResponse(
+        dataset=_to_dataset_response(ds),
+        analytics=analytics,
+        preview=preview,
+    )
+
+
+@router.post(
+    "/workspaces/{workspace_id}/datasets/{dataset_id}/analytics/refresh",
+    response_model=DatasetAnalytics,
+)
+def refresh_dataset_analytics(
+    dataset_id: str,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> DatasetAnalytics:
+    """Recompute and persist dataset analytics from the stored uploaded file."""
+    ds = _get_dataset(db, workspace.id, dataset_id)
+    file_path = Path(ds.file_path)
+    if not file_path.is_file():
+        raise AppError(
+            code="DATASET_FILE_NOT_FOUND",
+            message="Stored dataset file is not available for analytics refresh.",
+            status_code=404,
+        )
+    analytics = compute_dataset_analytics(
+        file_path,
+        file_type=ds.file_type,
+        original_filename=ds.original_filename,
+        file_size_bytes=ds.file_size_bytes or file_path.stat().st_size,
+        sheet_name=ds.selected_sheet or None,
+    )
+    ds.analytics_json = analytics.model_dump_json()
+    ds.row_count = analytics.row_count
+    ds.status = "analyzed" if ds.status == "uploaded" else ds.status
+    db.add(ds)
+    db.commit()
+    return analytics
+
+
+@router.get(
+    "/workspaces/{workspace_id}/datasets/{dataset_id}/preview",
+    response_model=DatasetPreviewResponse,
+)
+def get_dataset_preview(
+    dataset_id: str,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+    search: str = "",
+    page: Annotated[int, Query(ge=1)] = 1,
+    page_size: Annotated[int, Query(ge=1, le=100)] = 25,
+) -> DatasetPreviewResponse:
+    """Return searchable, paginated preview rows for an uploaded dataset."""
+    ds = _get_dataset(db, workspace.id, dataset_id)
+    file_path = Path(ds.file_path)
+    if not file_path.is_file():
+        raise AppError(
+            code="DATASET_FILE_NOT_FOUND",
+            message="Stored dataset file is not available for preview.",
+            status_code=404,
+        )
+    return query_dataset_preview(
+        file_path,
+        file_type=ds.file_type,
+        dataset_id=ds.id,
+        sheet_name=ds.selected_sheet or None,
+        search=search,
+        page=page,
+        page_size=page_size,
+    )
 
 
 @router.post(

@@ -141,7 +141,9 @@ class UploadedDataset(Base):
         String(36), ForeignKey("data_sources.id", ondelete="SET NULL"), nullable=True
     )
     status: Mapped[str] = mapped_column(String(32), default="uploaded", nullable=False)
+    file_size_bytes: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     profile_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
+    analytics_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
     row_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utcnow, nullable=False

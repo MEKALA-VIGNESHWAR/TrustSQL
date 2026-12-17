@@ -109,6 +109,233 @@ export async function uploadZipDataset(file: File): Promise<ZipUploadResult> {
   };
 }
 
+export interface DatasetRecord {
+  id: string;
+  workspace_id: string;
+  original_filename: string;
+  file_type: "csv" | "xlsx" | "json" | "zip";
+  table_name: string;
+  source_id: string | null;
+  status: string;
+  file_size_bytes: number;
+  row_count: number;
+  created_at: string;
+}
+
+export interface HistogramBin {
+  label: string;
+  low: number;
+  high: number;
+  count: number;
+}
+
+export interface NumericColumnStats {
+  column: string;
+  count: number;
+  min: number | null;
+  max: number | null;
+  mean: number | null;
+  median: number | null;
+  std: number | null;
+  q1: number | null;
+  q3: number | null;
+  outlier_count: number;
+  histogram: HistogramBin[];
+}
+
+export interface CategoryFrequency {
+  value: string;
+  count: number;
+  pct: number;
+}
+
+export interface CategoricalColumnStats {
+  column: string;
+  unique_count: number;
+  top_values: CategoryFrequency[];
+}
+
+export interface CorrelationMatrix {
+  columns: string[];
+  matrix: number[][];
+}
+
+export interface DatasetColumnOverview {
+  name: string;
+  original_name: string;
+  data_type: string;
+  null_count: number;
+  null_pct: number;
+  unique_count: number;
+  unique_pct: number;
+}
+
+export interface DatasetAnalytics {
+  file_name: string;
+  file_size_bytes: number;
+  row_count: number;
+  column_count: number;
+  duplicate_rows: number;
+  total_null_cells: number;
+  chunked_streaming: boolean;
+  columns: DatasetColumnOverview[];
+  numeric_stats: NumericColumnStats[];
+  categorical_stats: CategoricalColumnStats[];
+  correlation: CorrelationMatrix | null;
+  computed_at: string;
+}
+
+export interface DatasetPreviewResponse {
+  dataset_id: string;
+  columns: string[];
+  rows: Array<Record<string, unknown>>;
+  total_rows: number;
+  page: number;
+  page_size: number;
+}
+
+export interface DatasetDetailResponse {
+  dataset: DatasetRecord;
+  analytics: DatasetAnalytics | null;
+  preview: DatasetPreviewResponse | null;
+}
+
+export async function listDatasets(): Promise<DatasetRecord[]> {
+  if (isMockModeEnabled()) {
+    return [];
+  }
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    return [];
+  }
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) {
+    return [];
+  }
+  return (await res.json()) as DatasetRecord[];
+}
+
+export async function uploadSingleDataset(file: File): Promise<DatasetRecord> {
+  if (isMockModeEnabled()) {
+    return {
+      id: "mock_ds_1",
+      workspace_id: "mock_ws",
+      original_filename: file.name,
+      file_type: "csv",
+      table_name: "uploaded_csv",
+      source_id: null,
+      status: "analyzed",
+      file_size_bytes: file.size,
+      row_count: 10,
+      created_at: new Date().toISOString(),
+    };
+  }
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found. Please sign in or create a workspace first.");
+  }
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/upload`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+      body: formData,
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Dataset upload failed (${res.status}).`);
+  }
+  return (await res.json()) as DatasetRecord;
+}
+
+export async function getDatasetDetail(
+  datasetId: string
+): Promise<DatasetDetailResponse> {
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found.");
+  }
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Failed to load dataset (${res.status}).`);
+  }
+  return (await res.json()) as DatasetDetailResponse;
+}
+
+export async function refreshDatasetAnalytics(
+  datasetId: string
+): Promise<DatasetAnalytics> {
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found.");
+  }
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/analytics/refresh`,
+    {
+      method: "POST",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Refresh failed (${res.status}).`);
+  }
+  return (await res.json()) as DatasetAnalytics;
+}
+
+export async function getDatasetPreview(
+  datasetId: string,
+  search: string,
+  page: number,
+  pageSize = 25
+): Promise<DatasetPreviewResponse> {
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found.");
+  }
+  const params = new URLSearchParams({
+    search,
+    page: String(page),
+    page_size: String(pageSize),
+  });
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/preview?${params.toString()}`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Preview failed (${res.status}).`);
+  }
+  return (await res.json()) as DatasetPreviewResponse;
+}
+
+export async function deleteDataset(datasetId: string): Promise<void> {
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found.");
+  }
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}`,
+    {
+      method: "DELETE",
+      headers: authHeaders(),
+    }
+  );
+  if (!res.ok) {
+    throw new Error(`Failed to delete dataset (${res.status}).`);
+  }
+}
+
 export async function confirmZipRelationships(
   datasetId: string,
   relationships: DetectedRelationship[]
