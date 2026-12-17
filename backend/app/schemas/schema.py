@@ -33,6 +33,13 @@ class TableProfile(BaseModel):
     table_role: Literal["fact", "dimension"] = "dimension"
 
 
+class SuggestedQuestionsResponse(BaseModel):
+    """Dataset-specific suggested questions (additive Track D response)."""
+
+    source_id: str
+    questions: list[str] = Field(default_factory=list)
+
+
 class RelationshipProfile(BaseModel):
     """Foreign key or inferred join relationship between two tables."""
 

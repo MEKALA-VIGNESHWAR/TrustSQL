@@ -2068,6 +2068,74 @@
         }
       }
     },
+    "/api/workspaces/{workspace_id}/sources/{source_id}/suggested-questions": {
+      "get": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Get Suggested Questions",
+        "description": "Return dataset-specific suggested questions built from the profiled schema.",
+        "operationId": "get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedQuestionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspace_id}/sources/{source_id}/schema/privacy": {
       "patch": {
         "tags": [
@@ -3457,6 +3525,28 @@
             },
             "type": "array",
             "title": "Sample Values"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "default": ""
+          },
+          "column_role": {
+            "type": "string",
+            "enum": [
+              "measure",
+              "dimension",
+              "date",
+              "identifier",
+              "text"
+            ],
+            "title": "Column Role",
+            "default": "text"
+          },
+          "pk_candidate": {
+            "type": "boolean",
+            "title": "Pk Candidate",
+            "default": false
           }
         },
         "type": "object",
@@ -5057,6 +5147,27 @@
         "title": "ServerSourceCatalogItem",
         "description": "Public metadata for a server-configured data source."
       },
+      "SuggestedQuestionsResponse": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Questions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id"
+        ],
+        "title": "SuggestedQuestionsResponse",
+        "description": "Dataset-specific suggested questions (additive Track D response)."
+      },
       "TableProfile": {
         "properties": {
           "name": {
@@ -5079,6 +5190,15 @@
             },
             "type": "array",
             "title": "Columns"
+          },
+          "table_role": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "dimension"
+            ],
+            "title": "Table Role",
+            "default": "dimension"
           }
         },
         "type": "object",
@@ -5141,6 +5261,22 @@
             "maximum": 100.0,
             "minimum": 0.0,
             "title": "Null Pct"
+          },
+          "converted_type": {
+            "type": "string",
+            "title": "Converted Type",
+            "default": ""
+          },
+          "conversion_failures": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Conversion Failures",
+            "default": 0
+          },
+          "date_ambiguous": {
+            "type": "boolean",
+            "title": "Date Ambiguous",
+            "default": false
           }
         },
         "type": "object",

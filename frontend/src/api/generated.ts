@@ -604,6 +604,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/sources/{source_id}/suggested-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Suggested Questions
+         * @description Return dataset-specific suggested questions built from the profiled schema.
+         */
+        get: operations["get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/sources/{source_id}/schema/privacy": {
         parameters: {
             query?: never;
@@ -1022,6 +1042,22 @@ export interface components {
             unique_pct: number;
             /** Sample Values */
             sample_values?: string[];
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Column Role
+             * @default text
+             * @enum {string}
+             */
+            column_role: "measure" | "dimension" | "date" | "identifier" | "text";
+            /**
+             * Pk Candidate
+             * @default false
+             */
+            pk_candidate: boolean;
         };
         /**
          * ConfidenceFactor
@@ -1763,6 +1799,16 @@ export interface components {
             dialect: string;
         };
         /**
+         * SuggestedQuestionsResponse
+         * @description Dataset-specific suggested questions (additive Track D response).
+         */
+        SuggestedQuestionsResponse: {
+            /** Source Id */
+            source_id: string;
+            /** Questions */
+            questions?: string[];
+        };
+        /**
          * TableProfile
          * @description Discovered table metadata with row count and column profiles.
          */
@@ -1778,6 +1824,12 @@ export interface components {
             row_count: number;
             /** Columns */
             columns?: components["schemas"]["ColumnProfile"][];
+            /**
+             * Table Role
+             * @default dimension
+             * @enum {string}
+             */
+            table_role: "fact" | "dimension";
         };
         /**
          * TokenResponse
@@ -1810,6 +1862,21 @@ export interface components {
             null_count: number;
             /** Null Pct */
             null_pct: number;
+            /**
+             * Converted Type
+             * @default
+             */
+            converted_type: string;
+            /**
+             * Conversion Failures
+             * @default 0
+             */
+            conversion_failures: number;
+            /**
+             * Date Ambiguous
+             * @default false
+             */
+            date_ambiguous: boolean;
         };
         /**
          * UsageResponse
@@ -3035,6 +3102,40 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SchemaDiscoveryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedQuestionsResponse"];
                 };
             };
             /** @description Validation Error */

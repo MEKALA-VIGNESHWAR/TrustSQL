@@ -14,7 +14,7 @@ const WORKSPACE_CACHE_KEY = "trustsql-workspace-id";
 const TOKEN_STORAGE_KEY = "trustsql-access-token";
 
 /** Authorization header when a token has been stored by an auth flow. */
-function authHeaders(): Record<string, string> {
+export function authHeaders(): Record<string, string> {
   try {
     const token = window.localStorage.getItem(TOKEN_STORAGE_KEY);
     return token ? { Authorization: `Bearer ${token}` } : {};

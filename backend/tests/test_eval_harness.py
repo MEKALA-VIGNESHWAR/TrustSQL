@@ -137,6 +137,10 @@ def test_eval_api_background_job_and_isolation(tmp_path: Path) -> None:
     assert final_body["status"] == "completed"
     assert final_body["summary"]["unsafe_blocked_rate"] == 1.0
 
+    # Clean up generated test reports so eval/reports stays clean
+    for p in (final_body.get("report_paths") or {}).values():
+        Path(p).unlink(missing_ok=True)
+
     # Cross-workspace isolation
     assert (
         client.get(

@@ -16,6 +16,7 @@ from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
 from app.core.profiler import profile_source
 from app.core.retrieval import ColumnValueDoc, SchemaDoc, build_retriever
+from app.core.semantic import generate_suggested_questions
 from app.db.models import DataSource, SchemaMetadata, Workspace
 from app.db.session import get_db
 from app.schemas.schema import (
@@ -24,6 +25,7 @@ from app.schemas.schema import (
     SchemaDiscoveryResponse,
     SchemaPrivacyUpdateRequest,
     SchemaProfileRequest,
+    SuggestedQuestionsResponse,
     TableProfile,
 )
 
@@ -222,6 +224,36 @@ def get_source_schema(
             status_code=404,
         )
     return _to_discovery_response(meta)
+
+
+@router.get(
+    "/workspaces/{workspace_id}/sources/{source_id}/suggested-questions",
+    response_model=SuggestedQuestionsResponse,
+)
+def get_suggested_questions(
+    source_id: str,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SuggestedQuestionsResponse:
+    """Return dataset-specific suggested questions built from the profiled schema."""
+    _get_source(db, workspace.id, source_id)
+    meta = db.scalar(
+        select(SchemaMetadata).where(
+            SchemaMetadata.source_id == source_id,
+            SchemaMetadata.workspace_id == workspace.id,
+        )
+    )
+    if meta is None:
+        raise AppError(
+            code="SCHEMA_NOT_PROFILED",
+            message="Schema has not been profiled yet for this source.",
+            status_code=404,
+        )
+    tables = [TableProfile.model_validate(t) for t in json.loads(meta.tables_json)]
+    return SuggestedQuestionsResponse(
+        source_id=source_id,
+        questions=generate_suggested_questions(tables),
+    )
 
 
 @router.patch(
