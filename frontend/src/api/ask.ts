@@ -76,6 +76,40 @@ export async function resolveWorkspaceId(): Promise<string | null> {
  * Returns the requested id unchanged when it already matches a source id or
  * when resolution is unavailable (backend then returns its structured error).
  */
+export interface WorkspaceSourceSummary {
+  id: string;
+  name: string;
+  catalog_id: string;
+  dialect: string;
+  status: string;
+}
+
+export async function listWorkspaceSources(): Promise<WorkspaceSourceSummary[]> {
+  if (isMockModeEnabled()) {
+    return [
+      {
+        id: "demo_shop",
+        name: "demo_shop",
+        catalog_id: "demo_shop",
+        dialect: "postgresql",
+        status: "verified",
+      },
+    ];
+  }
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) return [];
+  try {
+    const response = await fetch(`/api/workspaces/${workspaceId}/sources`, {
+      headers: authHeaders(),
+    });
+    if (!response.ok) return [];
+    const data = (await response.json()) as WorkspaceSourceSummary[];
+    return Array.isArray(data) ? data : [];
+  } catch {
+    return [];
+  }
+}
+
 export async function resolveConnectionId(
   workspaceId: string | null,
   requestedConnectionId: string
@@ -108,6 +142,9 @@ export async function resolveConnectionId(
         // non-fatal
       }
       return match.id;
+    }
+    if (requestedConnectionId === "demo_shop" && sources[0]?.id) {
+      return sources[0].id;
     }
     return requestedConnectionId;
   } catch {

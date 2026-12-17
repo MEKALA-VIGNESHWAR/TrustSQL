@@ -251,7 +251,23 @@ export async function uploadSingleDataset(file: File): Promise<DatasetRecord> {
     const errBody = (await res.json().catch(() => ({}))) as { message?: string };
     throw new Error(errBody.message || `Dataset upload failed (${res.status}).`);
   }
-  return (await res.json()) as DatasetRecord;
+  const uploaded = (await res.json()) as DatasetRecord;
+
+  const importRes = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(uploaded.id)}/import`,
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...authHeaders(),
+      },
+      body: JSON.stringify({}),
+    }
+  );
+  if (importRes.ok) {
+    return (await importRes.json()) as DatasetRecord;
+  }
+  return uploaded;
 }
 
 export async function getDatasetDetail(
