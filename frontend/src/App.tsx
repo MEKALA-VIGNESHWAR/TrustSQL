@@ -19,6 +19,9 @@ const OverviewPage = lazy(() =>
 const DataSourcesPage = lazy(() =>
   import("@/pages/DataSourcesPage").then((m) => ({ default: m.DataSourcesPage }))
 );
+const DatasetDetailsPage = lazy(() =>
+  import("@/pages/DatasetDetailsPage").then((m) => ({ default: m.DatasetDetailsPage }))
+);
 const DataExplorerPage = lazy(() =>
   import("@/pages/DataExplorerPage").then((m) => ({
     default: m.DataExplorerPage,
@@ -101,6 +104,7 @@ export function TrustSqlShell() {
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/history" element={<QueryHistoryPage mode="history" />} />
             <Route path="/sources" element={<DataSourcesPage />} />
+            <Route path="/datasets/:datasetId" element={<DatasetDetailsPage />} />
             <Route path="/explorer" element={<DataExplorerPage />} />
             <Route path="/definitions" element={<SemanticLayerPage />} />
             <Route path="/trust" element={<TrustCenterPage />} />

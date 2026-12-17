@@ -10,7 +10,7 @@ from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
 from networkx.algorithms.approximation import steiner_tree  # type: ignore[import-untyped]
 
-from app.core.embeddings import EmbeddingProvider
+from app.core.embeddings import EmbeddingProvider, get_embedder
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 
@@ -399,3 +399,32 @@ def measure_retrieval_recall(
         if expected.issubset(retrieved):
             full_hits += 1
     return round(sum(recalls) / len(recalls), 4), round(full_hits / len(cases), 4)
+
+
+def build_retriever(
+    persist_dir: str, embedding_model: str, *, preload_embeddings: bool
+) -> ChromaRetriever:
+    """Build a ChromaRetriever with the embedder matching the indexing path.
+
+    When embeddings were preloaded at startup the sentence-transformer
+    embedder is used; otherwise the deterministic hash embedder is used for
+    both indexing and retrieval so vectors stay comparable offline.
+    """
+    embedder = get_embedder(
+        embedding_model, use_hash_fallback=not preload_embeddings
+    )
+    return ChromaRetriever(persist_dir, embedder)
+
+
+def format_retrieval_context(result: RetrievalResult) -> str:
+    """Render retrieval hits as prompt context (verified examples + value hints)."""
+    lines: list[str] = []
+    if result.verified_examples:
+        lines.append("Verified examples (question -> SQL):")
+        for ex in result.verified_examples:
+            lines.append(f"- Q: {ex.question}\n  SQL: {ex.sql}")
+    if result.matched_values:
+        lines.append("Matched column values mentioned in the question:")
+        for mv in result.matched_values:
+            lines.append(f"- {mv.table_name}.{mv.column_name} = {mv.value!r}")
+    return "\n".join(lines)

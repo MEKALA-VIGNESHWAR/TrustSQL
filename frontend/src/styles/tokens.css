@@ -13,39 +13,52 @@
 :root {
   color-scheme: light;
 
-  --bg: #f7f8fb;
+  /* Light companion to Midnight Charcoal + Coral */
+  --bg-canvas: #f5f7fa;
+  --bg-sidebar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #ebf0f5;
+  --bg-input: #f8fafc;
+
+  --border-subtle: #d5dce4;
+  --border-hover: #9aa6b4;
+  --text-primary: #171c24;
+  --text-secondary: #515d6b;
+  --text-subtle: #778391;
+
+  --bg: #f5f7fa;
   --surface: #ffffff;
-  --surface-2: #f1f4f9;
-  --border: #e3e8f0;
-  --text: #0f172a;
-  --text-muted: #5b6578;
+  --surface-2: #ebf0f5;
+  --border: #d5dce4;
+  --text: #171c24;
+  --text-muted: #515d6b;
 
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-soft: #eef0ff;
+  --primary: #c83e21;
+  --primary-hover: #ad331a;
+  --primary-soft: #fff0ec;
   --on-primary: #ffffff;
-  --accent: #0d9488;
+  --accent: #d9482b;
 
-  --success: #15803d;
-  --success-soft: #ecfdf3;
+  --success: #047857;
+  --success-soft: #ecfdf5;
   --warning: #b45309;
-  --warning-soft: #fff7e6;
-  --danger: #b91c1c;
-  --danger-soft: #fef0f0;
-  --info: #0369a1;
-  --info-soft: #eaf6fd;
+  --warning-soft: #fffbeb;
+  --danger: #be123c;
+  --danger-soft: #fff1f2;
+  --info: #334155;
+  --info-soft: #f1f5f9;
 
-  /* Chart palette (ordered) */
-  --chart-1: #4f46e5;
-  --chart-2: #0d9488;
-  --chart-3: #f59e0b;
-  --chart-4: #e11d48;
-  --chart-5: #0284c7;
-  --chart-6: #7c3aed;
-  --chart-7: #65a30d;
-  --chart-8: #64748b;
+  /* Chart palette */
+  --chart-1: #ff795c;
+  --chart-2: #171c24;
+  --chart-3: #10b981;
+  --chart-4: #f59e0b;
+  --chart-5: #515d6b;
+  --chart-6: #aab4c0;
+  --chart-7: #ad331a;
+  --chart-8: #778391;
 
-  --shadow-drawer: 0 8px 24px rgb(15 23 42 / 0.12);
+  --shadow-drawer: 0 12px 32px rgb(23 28 36 / 0.14);
 
   --radius-control: 8px;
   --radius-card: 12px;
@@ -55,37 +68,50 @@
 .dark {
   color-scheme: dark;
 
-  --bg: #0b1020;
-  --surface: #121829;
-  --surface-2: #1a2238;
-  --border: #27314a;
-  --text: #e8ecf5;
-  --text-muted: #a5afc4;
+  /* Applore-inspired Midnight Charcoal + Cool Steel Gray + Vibrant Coral Orange */
+  --bg-canvas: #171c24;
+  --bg-sidebar: #141920;
+  --bg-surface: #202833;
+  --bg-surface-elevated: #252f3a;
+  --bg-input: #141920;
 
-  --primary: #8b93ff;
-  --primary-hover: #a5abff;
-  --primary-soft: #1e2347;
-  --on-primary: #0b1020;
-  --accent: #2dd4bf;
+  --border-subtle: #35404d;
+  --border-hover: #4a5768;
+  --text-primary: #f4f6f8;
+  --text-secondary: #aab4c0;
+  --text-subtle: #778391;
 
-  --success: #4ade80;
-  --success-soft: #0f2a1c;
+  --bg: #171c24;
+  --surface: #202833;
+  --surface-2: #252f3a;
+  --border: #35404d;
+  --text: #f4f6f8;
+  --text-muted: #aab4c0;
+
+  --primary: #ff795c;
+  --primary-hover: #ff8f76;
+  --primary-soft: #2e2024;
+  --on-primary: #0f141b;
+  --accent: #ff795c;
+
+  --success: #34d399;
+  --success-soft: #112b26;
   --warning: #fbbf24;
-  --warning-soft: #2d2208;
-  --danger: #f87171;
-  --danger-soft: #2e1417;
-  --info: #38bdf8;
-  --info-soft: #0e2433;
+  --warning-soft: #2d2412;
+  --danger: #fb7185;
+  --danger-soft: #311a22;
+  --info: #aab4c0;
+  --info-soft: #252f3a;
 
-  /* Chart palette (~15% lightened for dark mode) */
-  --chart-1: #726bff;
-  --chart-2: #2dd4bf;
-  --chart-3: #fbbf24;
-  --chart-4: #fb7185;
-  --chart-5: #38bdf8;
-  --chart-6: #a78bfa;
-  --chart-7: #84cc16;
-  --chart-8: #94a3b8;
+  /* Chart palette */
+  --chart-1: #ff795c;
+  --chart-2: #aab4c0;
+  --chart-3: #34d399;
+  --chart-4: #fbbf24;
+  --chart-5: #f4f6f8;
+  --chart-6: #ff9d87;
+  --chart-7: #778391;
+  --chart-8: #35404d;
 
-  --shadow-drawer: none;
+  --shadow-drawer: 0 12px 32px rgb(0 0 0 / 0.35);
 }

@@ -24,6 +24,20 @@ def test_health_endpoint_returns_ok() -> None:
     assert len(body["version"]) > 0
 
 
+def test_runtime_endpoint_returns_guardrails_without_secrets() -> None:
+    """GET /api/runtime returns execution guardrails without exposing secrets."""
+    response = client.get("/api/runtime")
+    assert response.status_code == 200
+    body = response.json()
+    assert "num_candidates" in body
+    assert "query_timeout_s" in body
+    assert "row_limit" in body
+    assert "confidence_abstain" in body
+    assert "llm_api_key" not in body
+    assert "jwt_secret" not in body
+    assert "encryption_key" not in body
+
+
 def test_ready_endpoint_succeeds_with_sqlite_and_temp_dir(tmp_path: Path) -> None:
     """GET /api/ready returns 200 when app_db and vector_store are reachable."""
     test_settings = Settings(
@@ -98,10 +112,20 @@ def test_settings_refuse_auth_disabled_in_production() -> None:
 
 def test_production_disables_openapi_docs(tmp_path: Path) -> None:
     """OpenAPI JSON and Swagger UI are disabled when APP_ENV=production."""
+    # Production startup refuses pending migrations, so migrate a temp DB first.
+    from alembic import command as alembic_command
+    from alembic.config import Config as AlembicConfig
+
+    db_url = f"sqlite+pysqlite:///{tmp_path / 'prod_docs.db'}"
+    alembic_ini = Path(__file__).resolve().parents[1] / "alembic.ini"
+    alembic_cfg = AlembicConfig(str(alembic_ini))
+    alembic_cfg.set_main_option("sqlalchemy.url", db_url)
+    alembic_command.upgrade(alembic_cfg, "head")
+
     prod_settings = Settings(
         _env_file=None,
         app_env="production",
-        app_db_url="sqlite+pysqlite:///:memory:",
+        app_db_url=db_url,
         auth_enabled=True,
         jwt_secret="valid-prod-jwt-secret-32-chars-min",
         encryption_key="valid-prod-key",

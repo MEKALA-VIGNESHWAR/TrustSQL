@@ -8,6 +8,9 @@ END
 $$;
 
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+-- Server-side read-only default + no temp-table/schema creation for the RO role.
+REVOKE CREATE, TEMPORARY ON DATABASE demo_shop FROM PUBLIC;
+ALTER ROLE demo_ro SET default_transaction_read_only = 'on';
 GRANT CONNECT ON DATABASE demo_shop TO demo_ro;
 GRANT USAGE ON SCHEMA public TO demo_ro;
 GRANT SELECT ON ALL TABLES IN SCHEMA public TO demo_ro;

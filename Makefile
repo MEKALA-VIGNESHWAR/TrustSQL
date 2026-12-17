@@ -4,7 +4,7 @@ seed:
 	backend/.venv/Scripts/python.exe data/demo_shop/seed.py
 
 migrate:
-	@echo "Alembic migrations are deferred until app tables are added in a later phase."
+	cd backend && .venv/Scripts/alembic.exe upgrade head
 
 test:
 	cd backend && .venv/Scripts/ruff.exe check app tests ../data/demo_shop/seed.py
@@ -12,4 +12,4 @@ test:
 	cd frontend && npm run lint && npm test && npm run build
 
 eval:
-	@echo "Evaluation harness will be implemented in Phase 1."
+	cd backend && .venv/Scripts/python.exe -c "import sys; sys.path.insert(0, '..'); from pathlib import Path; from eval.harness import load_demo_shop_dataset, run_configs_a_to_f; items = load_demo_shop_dataset(Path('../eval/datasets/custom/demo_shop_eval.json')); print(run_configs_a_to_f(items)['F'])"

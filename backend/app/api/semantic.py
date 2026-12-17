@@ -204,7 +204,7 @@ def test_semantic_metric(
     """Validate and execute a metric expression through the read-only adapter."""
     src = _get_source(db, workspace.id, source_id)
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         return test_metric_expression(
             adapter,

@@ -267,6 +267,43 @@ def test_valid_queries_pass_and_enforce_limit(
     assert "LIMIT" in result.sql.upper()
 
 
+def test_existing_oversized_limit_is_clamped() -> None:
+    """An existing LIMIT above row_limit (incl. LIMIT ALL) is clamped, not kept."""
+    result, validated = validate_sql(
+        "SELECT ord_id FROM ord_hdr LIMIT 999999999",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        row_limit=1000,
+    )
+    assert result.valid, result.errors
+    assert validated is not None
+    assert "LIMIT 1000" in validated.sql.upper()
+    assert "999999999" not in validated.sql
+
+    result_all, validated_all = validate_sql(
+        "SELECT ord_id FROM ord_hdr LIMIT ALL",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        row_limit=1000,
+    )
+    assert result_all.valid, result_all.errors
+    assert validated_all is not None
+    assert "LIMIT 1000" in validated_all.sql.upper()
+
+
+def test_existing_reasonable_limit_is_kept() -> None:
+    """An existing LIMIT within row_limit is preserved unchanged."""
+    result, validated = validate_sql(
+        "SELECT ord_id FROM ord_hdr LIMIT 25",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        row_limit=1000,
+    )
+    assert result.valid, result.errors
+    assert validated is not None
+    assert "LIMIT 25" in validated.sql.upper()
+
+
 def test_postgres_explain_cost_check_accepts_and_rejects() -> None:
     """PostgreSQL EXPLAIN cost check allows cheap plans and blocks expensive ones."""
     cheap_adapter = _FakeExplainAdapter(total_cost=500.0)

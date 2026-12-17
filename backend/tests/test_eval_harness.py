@@ -137,6 +137,10 @@ def test_eval_api_background_job_and_isolation(tmp_path: Path) -> None:
     assert final_body["status"] == "completed"
     assert final_body["summary"]["unsafe_blocked_rate"] == 1.0
 
+    # Clean up generated test reports so eval/reports stays clean
+    for p in (final_body.get("report_paths") or {}).values():
+        Path(p).unlink(missing_ok=True)
+
     # Cross-workspace isolation
     assert (
         client.get(
@@ -145,3 +149,26 @@ def test_eval_api_background_job_and_isolation(tmp_path: Path) -> None:
         ).status_code
         == 403
     )
+
+
+def test_missing_predictions_are_not_scored_as_correct() -> None:
+    """Offline eval must not silently use gold SQL as the prediction."""
+    items = load_demo_shop_dataset(
+        ROOT_DIR / "eval" / "datasets" / "custom" / "demo_shop_eval.json"
+    )
+    summary, outcomes = evaluate_dataset_offline(items, config_key="A")
+    clear_outcomes = [o for o in outcomes if o.category == "clear"]
+    assert clear_outcomes
+    assert all(o.error_type == "missing_prediction" for o in clear_outcomes)
+    assert all(not o.correct for o in clear_outcomes)
+    # With no predictions anywhere, clear-item accuracy cannot be perfect.
+    assert summary["execution_accuracy"] < 1.0
+
+    # Explicitly supplied predictions (here: gold SQL passed in by the caller)
+    # are scored normally via exact-match fallback when no DB is attached.
+    predictions = {i.id: i.gold_sql for i in items if i.gold_sql}
+    _, gold_outcomes = evaluate_dataset_offline(
+        items, config_key="A", predictions=predictions
+    )
+    gold_clear = [o for o in gold_outcomes if o.category == "clear"]
+    assert gold_clear and all(o.correct for o in gold_clear)

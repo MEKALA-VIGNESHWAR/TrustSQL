@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Runtime Settings
+         * @description Return non-secret runtime execution limits and feature flags.
+         */
+        get: operations["get_runtime_settings_api_runtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -604,6 +624,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/sources/{source_id}/suggested-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Suggested Questions
+         * @description Return dataset-specific suggested questions built from the profiled schema.
+         */
+        get: operations["get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/sources/{source_id}/schema/privacy": {
         parameters: {
             query?: never;
@@ -622,6 +662,26 @@ export interface paths {
          * @description Toggle sample value inclusion; strips stored samples immediately when disabled.
          */
         patch: operations["update_schema_privacy_api_workspaces__workspace_id__sources__source_id__schema_privacy_patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/sources/{source_id}/schema/tables/{table_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Table Description
+         * @description Persist a user-edited description for a profiled table.
+         */
+        patch: operations["update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch"];
         trace?: never;
     };
     "/api/workspaces/{workspace_id}/sources/{source_id}/semantic": {
@@ -768,6 +828,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Detail
+         * @description Return dataset metadata, persisted analytics, and initial preview page.
+         */
+        get: operations["get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Dataset
+         * @description Delete dataset, drop its staging table, remove uploaded file, and clean source.
+         */
+        delete: operations["delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/analytics/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Dataset Analytics
+         * @description Recompute and persist dataset analytics from the stored uploaded file.
+         */
+        post: operations["refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Preview
+         * @description Return searchable, paginated preview rows for an uploaded dataset.
+         */
+        get: operations["get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/datasets/{dataset_id}/profile": {
         parameters: {
             query?: never;
@@ -808,7 +932,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
+    "/api/workspaces/{workspace_id}/datasets/upload-zip": {
         parameters: {
             query?: never;
             header?: never;
@@ -817,12 +941,32 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post?: never;
         /**
-         * Delete Dataset
-         * @description Delete dataset, drop its staging table, remove uploaded file, and clean source.
+         * Upload Zip Dataset
+         * @description Upload a .zip bundle, securely extract, profile all files, and detect relationships.
          */
-        delete: operations["delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete"];
+        post: operations["upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/relationships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Review Zip Relationships
+         * @description Confirm, edit, or reject detected relationships for an uploaded dataset.
+         */
+        put: operations["review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put"];
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -977,6 +1121,11 @@ export interface components {
             /** File */
             file: string;
         };
+        /** Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post */
+        Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post: {
+            /** File */
+            file: string;
+        };
         /**
          * CancelResponse
          * @description Response for POST /api/ask/{query_id}/cancel.
@@ -988,6 +1137,30 @@ export interface components {
             status: string;
             /** Cancelled */
             cancelled: boolean;
+        };
+        /**
+         * CategoricalColumnStats
+         * @description Frequency distribution for a categorical/text column.
+         */
+        CategoricalColumnStats: {
+            /** Column */
+            column: string;
+            /** Unique Count */
+            unique_count: number;
+            /** Top Values */
+            top_values?: components["schemas"]["CategoryFrequency"][];
+        };
+        /**
+         * CategoryFrequency
+         * @description Frequency and share of one categorical value.
+         */
+        CategoryFrequency: {
+            /** Value */
+            value: string;
+            /** Count */
+            count: number;
+            /** Pct */
+            pct: number;
         };
         /**
          * ClarificationOption
@@ -1022,6 +1195,22 @@ export interface components {
             unique_pct: number;
             /** Sample Values */
             sample_values?: string[];
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Column Role
+             * @default text
+             * @enum {string}
+             */
+            column_role: "measure" | "dimension" | "date" | "identifier" | "text";
+            /**
+             * Pk Candidate
+             * @default false
+             */
+            pk_candidate: boolean;
         };
         /**
          * ConfidenceFactor
@@ -1034,6 +1223,16 @@ export interface components {
             value: number;
             /** Effect */
             effect: string;
+        };
+        /**
+         * CorrelationMatrix
+         * @description Pearson correlation matrix across numerical columns.
+         */
+        CorrelationMatrix: {
+            /** Columns */
+            columns?: string[];
+            /** Matrix */
+            matrix?: number[][];
         };
         /**
          * DataSourceRegisterRequest
@@ -1089,6 +1288,70 @@ export interface components {
             schema_changed: boolean;
         };
         /**
+         * DatasetAnalytics
+         * @description Complete statistical, categorical, correlation, and overview analytics.
+         */
+        DatasetAnalytics: {
+            /** File Name */
+            file_name: string;
+            /** File Size Bytes */
+            file_size_bytes: number;
+            /** Row Count */
+            row_count: number;
+            /** Column Count */
+            column_count: number;
+            /** Duplicate Rows */
+            duplicate_rows: number;
+            /** Total Null Cells */
+            total_null_cells: number;
+            /**
+             * Chunked Streaming
+             * @default false
+             */
+            chunked_streaming: boolean;
+            /** Columns */
+            columns?: components["schemas"]["DatasetColumnOverview"][];
+            /** Numeric Stats */
+            numeric_stats?: components["schemas"]["NumericColumnStats"][];
+            /** Categorical Stats */
+            categorical_stats?: components["schemas"]["CategoricalColumnStats"][];
+            correlation?: components["schemas"]["CorrelationMatrix"] | null;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+        };
+        /**
+         * DatasetColumnOverview
+         * @description Per-column overview combining type, nulls, and uniqueness.
+         */
+        DatasetColumnOverview: {
+            /** Name */
+            name: string;
+            /** Original Name */
+            original_name: string;
+            /** Data Type */
+            data_type: string;
+            /** Null Count */
+            null_count: number;
+            /** Null Pct */
+            null_pct: number;
+            /** Unique Count */
+            unique_count: number;
+            /** Unique Pct */
+            unique_pct: number;
+        };
+        /**
+         * DatasetDetailResponse
+         * @description Full dataset record, computed analytics, and initial preview page.
+         */
+        DatasetDetailResponse: {
+            dataset: components["schemas"]["DatasetResponse"];
+            analytics?: components["schemas"]["DatasetAnalytics"] | null;
+            preview?: components["schemas"]["DatasetPreviewResponse"] | null;
+        };
+        /**
          * DatasetImportRequest
          * @description Parameters for importing a profiled dataset into workspace staging.
          */
@@ -1097,6 +1360,26 @@ export interface components {
             sheet_name?: string | null;
             /** Table Name */
             table_name?: string | null;
+        };
+        /**
+         * DatasetPreviewResponse
+         * @description Paginated, searchable preview rows for an uploaded dataset.
+         */
+        DatasetPreviewResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Columns */
+            columns?: string[];
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[];
+            /** Total Rows */
+            total_rows: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
         };
         /**
          * DatasetProfileRequest
@@ -1133,7 +1416,7 @@ export interface components {
              * File Type
              * @enum {string}
              */
-            file_type: "csv" | "xlsx";
+            file_type: "csv" | "xlsx" | "json" | "zip";
             /** Sheet Names */
             sheet_names?: string[];
             /**
@@ -1155,6 +1438,11 @@ export interface components {
             source_id?: string | null;
             /** Status */
             status: string;
+            /**
+             * File Size Bytes
+             * @default 0
+             */
+            file_size_bytes: number;
             /**
              * Row Count
              * @default 0
@@ -1323,6 +1611,20 @@ export interface components {
             version: string;
         };
         /**
+         * HistogramBin
+         * @description Histogram bin for a numerical column.
+         */
+        HistogramBin: {
+            /** Label */
+            label: string;
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Count */
+            count: number;
+        };
+        /**
          * HistoryItem
          * @description Summary item in paginated query history.
          */
@@ -1445,6 +1747,37 @@ export interface components {
             reason: string;
         };
         /**
+         * NumericColumnStats
+         * @description Summary statistics and distribution for a numerical column.
+         */
+        NumericColumnStats: {
+            /** Column */
+            column: string;
+            /** Count */
+            count: number;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Mean */
+            mean?: number | null;
+            /** Median */
+            median?: number | null;
+            /** Std */
+            std?: number | null;
+            /** Q1 */
+            q1?: number | null;
+            /** Q3 */
+            q3?: number | null;
+            /**
+             * Outlier Count
+             * @default 0
+             */
+            outlier_count: number;
+            /** Histogram */
+            histogram?: components["schemas"]["HistogramBin"][];
+        };
+        /**
          * PinCreateRequest
          * @description Pin a validated query as a dashboard KPI/card.
          */
@@ -1545,6 +1878,63 @@ export interface components {
              * @default 1
              */
             confidence: number;
+        };
+        /**
+         * ReviewedRelationship
+         * @description User-reviewed relationship between two tables in an uploaded ZIP dataset.
+         */
+        ReviewedRelationship: {
+            /** From Table */
+            from_table: string;
+            /** From Column */
+            from_column: string;
+            /** To Table */
+            to_table: string;
+            /** To Column */
+            to_column: string;
+            /**
+             * Cardinality
+             * @default many_to_one
+             * @enum {string}
+             */
+            cardinality: "one_to_many" | "many_to_one" | "one_to_one";
+            /**
+             * Confirmed
+             * @default true
+             */
+            confirmed: boolean;
+        };
+        /**
+         * RuntimeSettingsResponse
+         * @description Non-secret runtime guardrails and configuration for the UI.
+         */
+        RuntimeSettingsResponse: {
+            /** App Env */
+            app_env: string;
+            /** Auth Enabled */
+            auth_enabled: boolean;
+            /** Llm Provider */
+            llm_provider: string;
+            /** Llm Model */
+            llm_model: string;
+            /** Llm Model Fast */
+            llm_model_fast: string;
+            /** Num Candidates */
+            num_candidates: number;
+            /** Query Timeout S */
+            query_timeout_s: number;
+            /** Row Limit */
+            row_limit: number;
+            /** Confidence Abstain */
+            confidence_abstain: number;
+            /** Send Sample Values */
+            send_sample_values: boolean;
+            /** Insights Enabled */
+            insights_enabled: boolean;
+            /** Daily Question Quota */
+            daily_question_quota: number;
+            /** Daily Llm Budget Usd */
+            daily_llm_budget_usd: number;
         };
         /**
          * SchemaDiscoveryResponse
@@ -1763,6 +2153,24 @@ export interface components {
             dialect: string;
         };
         /**
+         * SuggestedQuestionsResponse
+         * @description Dataset-specific suggested questions (additive Track D response).
+         */
+        SuggestedQuestionsResponse: {
+            /** Source Id */
+            source_id: string;
+            /** Questions */
+            questions?: string[];
+        };
+        /**
+         * TableDescriptionUpdateRequest
+         * @description Persist a user-edited description for a profiled table.
+         */
+        TableDescriptionUpdateRequest: {
+            /** Description */
+            description: string;
+        };
+        /**
          * TableProfile
          * @description Discovered table metadata with row count and column profiles.
          */
@@ -1778,6 +2186,17 @@ export interface components {
             row_count: number;
             /** Columns */
             columns?: components["schemas"]["ColumnProfile"][];
+            /**
+             * Table Role
+             * @default dimension
+             * @enum {string}
+             */
+            table_role: "fact" | "dimension";
+            /**
+             * Description
+             * @default
+             */
+            description: string;
         };
         /**
          * TokenResponse
@@ -1810,6 +2229,21 @@ export interface components {
             null_count: number;
             /** Null Pct */
             null_pct: number;
+            /**
+             * Converted Type
+             * @default
+             */
+            converted_type: string;
+            /**
+             * Conversion Failures
+             * @default 0
+             */
+            conversion_failures: number;
+            /**
+             * Date Ambiguous
+             * @default false
+             */
+            date_ambiguous: boolean;
         };
         /**
          * UsageResponse
@@ -1903,6 +2337,62 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * ZipFileSummary
+         * @description Per-file extraction and staging summary inside a ZIP dataset bundle.
+         */
+        ZipFileSummary: {
+            /** Filename */
+            filename: string;
+            /** Table Name */
+            table_name: string;
+            /**
+             * File Type
+             * @enum {string}
+             */
+            file_type: "csv" | "xlsx" | "json";
+            /** Row Count */
+            row_count: number;
+            /** Column Count */
+            column_count: number;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * ZipRelationshipReviewRequest
+         * @description Confirm, edit, or reject detected relationships for a ZIP dataset.
+         */
+        ZipRelationshipReviewRequest: {
+            /** Relationships */
+            relationships?: components["schemas"]["ReviewedRelationship"][];
+        };
+        /**
+         * ZipSkippedFile
+         * @description Unsupported or malformed file skipped during ZIP extraction.
+         */
+        ZipSkippedFile: {
+            /** Filename */
+            filename: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ZipUploadResponse
+         * @description Unified multi-file ZIP upload, profiling, and relationship-detection result.
+         */
+        ZipUploadResponse: {
+            dataset: components["schemas"]["DatasetResponse"];
+            /** Source Id */
+            source_id: string;
+            /** Files Processed */
+            files_processed?: components["schemas"]["ZipFileSummary"][];
+            /** Skipped Files */
+            skipped_files?: components["schemas"]["ZipSkippedFile"][];
+            /** Tables */
+            tables?: components["schemas"]["TableProfile"][];
+            /** Relationships */
+            relationships?: components["schemas"]["RelationshipProfile"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -1912,6 +2402,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_runtime_settings_api_runtime_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsResponse"];
+                };
+            };
+        };
+    };
     get_health_api_health_get: {
         parameters: {
             query?: never;
@@ -3048,6 +3558,40 @@ export interface operations {
             };
         };
     };
+    get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedQuestionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_schema_privacy_api_workspaces__workspace_id__sources__source_id__schema_privacy_patch: {
         parameters: {
             query?: never;
@@ -3063,6 +3607,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SchemaPrivacyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaDiscoveryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                table_name: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableDescriptionUpdateRequest"];
             };
         };
         responses: {
@@ -3372,6 +3955,144 @@ export interface operations {
             };
         };
     };
+    get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetAnalytics"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get: {
+        parameters: {
+            query?: {
+                search?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     profile_dataset_api_workspaces__workspace_id__datasets__dataset_id__profile_post: {
         parameters: {
             query?: never;
@@ -3448,7 +4169,44 @@ export interface operations {
             };
         };
     };
-    delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete: {
+    upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZipUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put: {
         parameters: {
             query?: never;
             header?: {
@@ -3460,14 +4218,20 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZipRelationshipReviewRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
-            204: {
+            200: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "application/json": components["schemas"]["RelationshipProfile"][];
+                };
             };
             /** @description Validation Error */
             422: {

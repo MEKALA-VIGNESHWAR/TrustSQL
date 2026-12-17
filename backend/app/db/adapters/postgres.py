@@ -1,5 +1,6 @@
 """PostgreSQL read-only target database adapter."""
 
+import re
 import time
 from typing import Any, Literal
 
@@ -18,6 +19,8 @@ from app.db.adapters.base import (
 )
 
 _WRITE_PRIVILEGES = ("INSERT", "UPDATE", "DELETE", "TRUNCATE", "TRIGGER")
+
+_SAFE_SCHEMA_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,79}$")
 
 
 def evaluate_postgres_privileges(
@@ -51,10 +54,17 @@ def evaluate_postgres_privileges(
 class PostgresAdapter(DataAdapter):
     """Pooled, timeout-enforced PostgreSQL adapter."""
 
-    def __init__(self, dsn: str, timeout_s: int = 10) -> None:
-        """Initialize adapter with a PostgreSQL DSN and default statement timeout."""
+    def __init__(self, dsn: str, timeout_s: int = 10, schema: str = "public") -> None:
+        """Initialize adapter with a PostgreSQL DSN and default statement timeout.
+
+        ``schema`` restricts discovery and query execution to one schema
+        (uploaded datasets use an isolated ``ds_<id>`` schema; empty means
+        the default ``public`` schema).
+        """
         self._dsn = dsn
         self._timeout_s = timeout_s
+        safe_schema = (schema or "public").strip()
+        self._schema = safe_schema if _SAFE_SCHEMA_RE.match(safe_schema) else "public"
         self._engine: Engine | None = None
 
     def connect(self) -> None:
@@ -118,13 +128,13 @@ class PostgresAdapter(DataAdapter):
         )
 
     def get_schema(self) -> list[TableInfo]:
-        """Inspect public schema tables, columns, and primary keys."""
+        """Inspect configured schema tables, columns, and primary keys."""
         engine = self._require_engine()
         inspector = inspect(engine)
         tables: list[TableInfo] = []
-        for table_name in sorted(inspector.get_table_names(schema="public")):
+        for table_name in sorted(inspector.get_table_names(schema=self._schema)):
             pk_cols = set(
-                inspector.get_pk_constraint(table_name, schema="public").get(
+                inspector.get_pk_constraint(table_name, schema=self._schema).get(
                     "constrained_columns", []
                 )
             )
@@ -135,18 +145,18 @@ class PostgresAdapter(DataAdapter):
                     nullable=bool(col.get("nullable", True)),
                     is_primary_key=col["name"] in pk_cols,
                 )
-                for col in inspector.get_columns(table_name, schema="public")
+                for col in inspector.get_columns(table_name, schema=self._schema)
             ]
-            tables.append(TableInfo(name=table_name, schema_name="public", columns=cols))
+            tables.append(TableInfo(name=table_name, schema_name=self._schema, columns=cols))
         return tables
 
     def get_relationships(self) -> list[RelationshipInfo]:
-        """Inspect enforced foreign keys in public schema."""
+        """Inspect enforced foreign keys in the configured schema."""
         engine = self._require_engine()
         inspector = inspect(engine)
         rels: list[RelationshipInfo] = []
-        for table_name in sorted(inspector.get_table_names(schema="public")):
-            for fk in inspector.get_foreign_keys(table_name, schema="public"):
+        for table_name in sorted(inspector.get_table_names(schema=self._schema)):
+            for fk in inspector.get_foreign_keys(table_name, schema=self._schema):
                 referred_table = fk.get("referred_table")
                 constrained = fk.get("constrained_columns") or []
                 referred_cols = fk.get("referred_columns") or []
@@ -196,6 +206,9 @@ class PostgresAdapter(DataAdapter):
             conn.execute(text("BEGIN READ ONLY"))
             try:
                 conn.execute(text(f"SET LOCAL statement_timeout = {timeout_ms}"))
+                if self._schema != "public":
+                    # Restrict unqualified names to this dataset's schema only.
+                    conn.execute(text(f'SET LOCAL search_path = "{self._schema}", public'))
                 result = conn.execute(text(sql))
                 columns = list(result.keys())
                 fetched = result.fetchmany(max_rows + 1)

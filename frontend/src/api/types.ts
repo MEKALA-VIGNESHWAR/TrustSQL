@@ -85,6 +85,7 @@ export interface AskResponse {
     approved: boolean;
   } | null;
   blocked_reason_class?: string | null;
+  current_stage?: AskStageId;
   error_code?: string | null;
   error_message?: string | null;
   is_illustrative?: boolean;
@@ -93,9 +94,12 @@ export interface AskResponse {
 export interface AskRequest {
   question: string;
   connection_id: string;
+  /** Required by the backend; injected by the API client in live mode. */
+  workspace_id?: string;
 }
 
 export interface AskClarifyRequest {
+  workspace_id?: string;
   query_log_id: string;
   selected_option_id?: string;
   free_text?: string;
@@ -148,6 +152,14 @@ export interface OverviewData {
   pinned_kpis: PinnedKpiCard[];
   needs_attention: AttentionItem[];
   recent_questions: RecentQuestionItem[];
+  overview_summary: OverviewSummary;
+}
+
+export interface OverviewSummary {
+  connected_sources: number;
+  total_tables: number;
+  total_records: number;
+  uploaded_datasets: number;
 }
 
 export interface SchemaColumnMeta {

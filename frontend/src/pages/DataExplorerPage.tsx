@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Database,
   KeyRound,
@@ -9,7 +9,16 @@ import {
   Table2,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { useSchema } from "@/api/schema";
+import {
+  isMockModeEnabled,
+  listWorkspaceSources,
+  type WorkspaceSourceSummary,
+} from "@/api/ask";
+import {
+  updateSchemaPrivacy,
+  updateTableDescription,
+  useSchema,
+} from "@/api/schema";
 import { EmptyState } from "@/components/EmptyState";
 import { PageContainer, PageHeading } from "@/components/PageContainer";
 import { LoadingState } from "@/components/States";
@@ -24,7 +33,24 @@ import { cn } from "@/lib/utils";
 export function DataExplorerPage() {
   const navigate = useNavigate();
   const { notify } = useToast();
-  const schemaQuery = useSchema("demo_shop");
+  const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState("demo_shop");
+
+  useEffect(() => {
+    if (isMockModeEnabled()) return;
+    void listWorkspaceSources().then((items) => {
+      setSources(items);
+      if (items.length > 0) {
+        setSelectedSourceId((prev) =>
+          items.some((s) => s.id === prev) ? prev : items[0].id
+        );
+      }
+    });
+  }, []);
+
+  const schemaQuery = useSchema(selectedSourceId);
+  const activeSource = sources.find((s) => s.id === selectedSourceId) ?? sources[0];
+  const activeSourceLabel = activeSource?.name ?? "demo_shop";
 
   const [search, setSearch] = useState("");
   const [selectedTableName, setSelectedTableName] = useState<string>("");
@@ -69,10 +95,28 @@ export function DataExplorerPage() {
             {schemaQuery.data?.is_illustrative ? (
               <Badge variant="info">Illustrative data</Badge>
             ) : null}
-            <Badge variant="neutral" className="font-mono">
-              <Database className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>demo_shop</span>
-            </Badge>
+            {sources.length > 1 ? (
+              <select
+                aria-label="Select data source"
+                value={selectedSourceId}
+                onChange={(e) => {
+                  setSelectedSourceId(e.target.value);
+                  setSelectedTableName("");
+                }}
+                className="h-8 rounded-md border border-border bg-surface px-2.5 text-caption text-text"
+              >
+                {sources.map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name} ({src.dialect})
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <Badge variant="neutral" className="font-mono">
+                <Database className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                <span>{activeSourceLabel}</span>
+              </Badge>
+            )}
           </div>
         }
       />
@@ -191,13 +235,27 @@ export function DataExplorerPage() {
                       />
                       <Button
                         size="sm"
-                        onClick={() => {
-                          setDescriptions((prev) => ({
-                            ...prev,
-                            [activeTable.name]: draftDescription.trim(),
-                          }));
-                          setEditingTable(false);
-                          notify("Description updated in draft semantic layer.", "success");
+                        onClick={async () => {
+                          const nextDesc = draftDescription.trim();
+                          try {
+                            await updateTableDescription(
+                              selectedSourceId,
+                              activeTable.name,
+                              nextDesc
+                            );
+                            setDescriptions((prev) => ({
+                              ...prev,
+                              [activeTable.name]: nextDesc,
+                            }));
+                            setEditingTable(false);
+                            notify("Table description saved.", "success");
+                          } catch (err) {
+                            notify(
+                              err instanceof Error
+                                ? err.message
+                                : "Failed to save table description."
+                            );
+                          }
                         }}
                       >
                         Save
@@ -235,7 +293,21 @@ export function DataExplorerPage() {
                   <Switch
                     id="show-samples-switch"
                     checked={showSamples}
-                    onCheckedChange={setShowSamples}
+                    onCheckedChange={async (checked) => {
+                      setShowSamples(checked);
+                      if (isMockModeEnabled()) return;
+                      try {
+                        await updateSchemaPrivacy(selectedSourceId, checked);
+                        await schemaQuery.refetch();
+                      } catch (err) {
+                        setShowSamples(!checked);
+                        notify(
+                          err instanceof Error
+                            ? err.message
+                            : "Failed to update sample privacy."
+                        );
+                      }
+                    }}
                   />
                 </div>
               </div>

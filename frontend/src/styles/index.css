@@ -5,31 +5,31 @@
 @tailwind utilities;
 
 @layer base {
-  /* Compatibility bridge for existing shell components until U2/U3 migration */
+  /* Compatibility bridge for existing shell components */
   :root {
-    --background: 225 33% 98%;
-    --foreground: 222 47% 11%;
+    --background: 216 33% 97%;
+    --foreground: 217 22% 12%;
     --card: 0 0% 100%;
-    --card-foreground: 222 47% 11%;
+    --card-foreground: 217 22% 12%;
     --elevated: 0 0% 100%;
-    --canvas: 225 33% 98%;
+    --canvas: 216 33% 97%;
 
-    --forest: 222 47% 11%;
-    --forest-hover: 222 39% 16%;
-    --forest-foreground: 225 33% 98%;
+    --forest: 217 22% 12%;
+    --forest-hover: 214 21% 20%;
+    --forest-foreground: 210 20% 97%;
 
     --primary-foreground: 0 0% 100%;
 
-    --mint: 175 84% 32%;
-    --mint-pale: 235 100% 97%;
+    --mint: 11 68% 46%;
+    --mint-pale: 13 100% 96%;
 
-    --secondary: 218 38% 96%;
-    --secondary-foreground: 222 47% 11%;
-    --muted: 218 38% 96%;
-    --muted-foreground: 219 14% 41%;
+    --secondary: 210 29% 94%;
+    --secondary-foreground: 217 22% 12%;
+    --muted: 210 29% 94%;
+    --muted-foreground: 212 14% 37%;
 
-    --input: 217 32% 91%;
-    --ring: 243 75% 59%;
+    --input: 212 22% 86%;
+    --ring: 11 100% 68%;
 
     --radius: 0.5rem;
     --radius-sm: 0.5rem;
@@ -40,29 +40,29 @@
   }
 
   .dark {
-    --background: 226 49% 8%;
-    --foreground: 222 40% 94%;
-    --card: 224 39% 12%;
-    --card-foreground: 222 40% 94%;
-    --elevated: 224 36% 16%;
-    --canvas: 226 49% 8%;
+    --background: 217 22% 12%;
+    --foreground: 210 20% 97%;
+    --card: 215 23% 16%;
+    --card-foreground: 210 20% 97%;
+    --elevated: 212 22% 19%;
+    --canvas: 217 22% 12%;
 
-    --forest: 224 39% 12%;
-    --forest-hover: 224 36% 16%;
-    --forest-foreground: 222 40% 94%;
+    --forest: 11 100% 68%;
+    --forest-hover: 11 100% 73%;
+    --forest-foreground: 215 29% 8%;
 
-    --primary-foreground: 226 49% 8%;
+    --primary-foreground: 215 29% 8%;
 
-    --mint: 172 66% 50%;
-    --mint-pale: 233 40% 20%;
+    --mint: 11 100% 68%;
+    --mint-pale: 343 18% 15%;
 
-    --secondary: 224 36% 16%;
-    --secondary-foreground: 222 40% 94%;
-    --muted: 224 36% 16%;
-    --muted-foreground: 220 20% 71%;
+    --secondary: 212 22% 19%;
+    --secondary-foreground: 210 20% 97%;
+    --muted: 212 22% 19%;
+    --muted-foreground: 213 15% 71%;
 
-    --input: 223 31% 22%;
-    --ring: 236 100% 77%;
+    --input: 213 18% 25%;
+    --ring: 11 100% 68%;
   }
 
   * {

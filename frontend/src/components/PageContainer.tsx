@@ -47,12 +47,12 @@ export function PageHeading({
     <div
       className={cn(
         "flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between",
-        !compact && "mb-6 border-b border-border pb-4"
+        !compact && "mb-7 border-b border-border/70 pb-5"
       )}
     >
       <div>
-        <h1 className="text-h1 font-semibold text-text">{title}</h1>
-        <p className="mt-1 text-small text-text-muted">{description}</p>
+        <h1 className="text-h1 font-semibold tracking-tight text-text">{title}</h1>
+        <p className="mt-1.5 text-small text-text-muted">{description}</p>
       </div>
       {actions ? (
         <div className="flex flex-wrap items-center gap-2">{actions}</div>

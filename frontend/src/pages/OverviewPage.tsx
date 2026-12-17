@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,7 +8,13 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import {
+  isMockModeEnabled,
+  listWorkspaceSources,
+  type WorkspaceSourceSummary,
+} from "@/api/ask";
 import { useOverview } from "@/api/overview";
+import { useRuntimeSettings } from "@/api/runtime";
 import type { PinnedKpiCard } from "@/api/types";
 import { TrustChip } from "@/components/ask/TrustChip";
 import { EmptyState } from "@/components/EmptyState";
@@ -34,6 +41,17 @@ export function OverviewPage() {
   const navigate = useNavigate();
   const health = useHealth();
   const overview = useOverview();
+  const runtime = useRuntimeSettings();
+  const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
+
+  useEffect(() => {
+    if (isMockModeEnabled()) return;
+    void listWorkspaceSources().then(setSources);
+  }, []);
+
+  const primarySource = sources[0] ?? null;
+  const timeoutS = runtime.data?.query_timeout_s ?? 10;
+  const rowLimit = runtime.data?.row_limit ?? 1000;
 
   const data = overview.data;
   const kpis = data?.pinned_kpis ?? [];
@@ -70,37 +88,81 @@ export function OverviewPage() {
         </div>
       ) : null}
 
-      {/* Data source status strip */}
+      {/* Data source status strip + workspace summary */}
       <section
         aria-label="Active workspace source"
-        className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3"
+        className="mb-7 rounded-xl border border-border/80 bg-surface p-5"
       >
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary-soft text-primary">
-            <Database className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div>
-            <div className="text-body font-medium text-text">
-              demo_shop <span className="text-text-muted">(PostgreSQL · Read-Only)</span>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-primary-soft text-primary ring-1 ring-primary/20">
+              <Database className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
             </div>
-            <p className="text-caption text-text-muted">
-              10s statement timeout · 1,000 row cap
-              {health.data ? ` · ${health.data.service} v${health.data.version}` : ""}
-            </p>
+            <div>
+              <div className="text-body font-semibold text-text">
+                {primarySource
+                  ? `${primarySource.name} `
+                  : isMockModeEnabled()
+                    ? "demo_shop "
+                    : "No data source connected "}
+                <span className="font-normal text-text-muted">
+                  (
+                  {primarySource
+                    ? `${primarySource.dialect} · Read-Only`
+                    : isMockModeEnabled()
+                      ? "PostgreSQL · Read-Only"
+                      : "Connect a DB or upload CSV/ZIP"}
+                  )
+                </span>
+              </div>
+              <p className="text-caption text-text-muted">
+                {timeoutS}s statement timeout · {formatNumber(rowLimit)} row cap
+                {health.data ? ` · ${health.data.service} v${health.data.version}` : ""}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {health.data ? (
+              <Badge variant="success">
+                <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>API {health.data.status}</span>
+              </Badge>
+            ) : null}
+            <Button variant="outline" size="sm" onClick={() => navigate("/sources")}>
+              <PlugZap className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Manage Sources</span>
+            </Button>
           </div>
         </div>
-        <div className="flex items-center gap-2">
-          {health.data ? (
-            <Badge variant="success">
-              <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>API {health.data.status}</span>
-            </Badge>
-          ) : null}
-          <Button variant="outline" size="sm" onClick={() => navigate("/sources")}>
-            <PlugZap className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Manage Sources</span>
-          </Button>
-        </div>
+
+        {data?.overview_summary ? (
+          <div className="mt-4 grid grid-cols-2 gap-3 border-t border-border/60 pt-4 sm:grid-cols-4">
+            <div>
+              <div className="text-caption text-text-muted">Connected Sources</div>
+              <div className="mt-0.5 font-mono text-h3 font-semibold tabular-nums text-text">
+                {formatNumber(data.overview_summary.connected_sources)}
+              </div>
+            </div>
+            <div>
+              <div className="text-caption text-text-muted">Uploaded Datasets</div>
+              <div className="mt-0.5 font-mono text-h3 font-semibold tabular-nums text-text">
+                {formatNumber(data.overview_summary.uploaded_datasets)}
+              </div>
+            </div>
+            <div>
+              <div className="text-caption text-text-muted">Staged Tables</div>
+              <div className="mt-0.5 font-mono text-h3 font-semibold tabular-nums text-text">
+                {formatNumber(data.overview_summary.total_tables)}
+              </div>
+            </div>
+            <div>
+              <div className="text-caption text-text-muted">Indexed Records</div>
+              <div className="mt-0.5 font-mono text-h3 font-semibold tabular-nums text-text">
+                {formatNumber(data.overview_summary.total_records)}
+              </div>
+            </div>
+          </div>
+        ) : null}
       </section>
 
       {/* Pinned KPI cards */}

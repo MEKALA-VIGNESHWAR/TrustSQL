@@ -8,5 +8,7 @@
         Referrer-Policy "no-referrer"
     }
 
-    reverse_proxy backend:8000
+    # The frontend nginx serves the SPA and proxies /api/ to the backend
+    # (see frontend/nginx.conf), so all traffic enters through it.
+    reverse_proxy frontend:80
 }

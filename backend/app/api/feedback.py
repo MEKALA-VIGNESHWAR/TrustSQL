@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
@@ -17,6 +18,7 @@ from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
 from app.core.executor import execute_validated_query
 from app.core.insights import generate_deterministic_insights
+from app.core.retrieval import VerifiedExampleDoc, build_retriever
 from app.core.usage import get_daily_usage
 from app.core.validator import validate_sql
 from app.db.models import (
@@ -27,6 +29,7 @@ from app.db.models import (
     PinnedQuery,
     QueryLog,
     SchemaMetadata,
+    UploadedDataset,
     User,
     VerifiedExample,
     Workspace,
@@ -39,12 +42,15 @@ from app.schemas.engagement import (
     HistoryItem,
     HistoryResponse,
     InsightResponse,
+    OverviewSummaryResponse,
     PinCreateRequest,
     PinResponse,
     UsageResponse,
 )
 
 router = APIRouter(tags=["engagement"])
+
+logger = logging.getLogger("trustsql.api.feedback")
 
 
 def _require_workspace(db: Session, workspace_id: str, user: User) -> Workspace:
@@ -145,6 +151,7 @@ def verify_feedback(
     feedback_id: str,
     payload: FeedbackVerifyRequest,
     current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
 ) -> FeedbackResponse:
     """Explicitly verify feedback SQL and promote it to workspace-scoped verified_examples."""
@@ -181,17 +188,38 @@ def verify_feedback(
 
     fb.verified = True
     db.add(fb)
-    db.add(
-        VerifiedExample(
-            workspace_id=payload.workspace_id,
-            source_id=qlog.source_id,
-            question=qlog.question,
-            sql=vr.sql,
-            origin="feedback",
-        )
+    example = VerifiedExample(
+        workspace_id=payload.workspace_id,
+        source_id=qlog.source_id,
+        question=qlog.question,
+        sql=vr.sql,
+        origin="feedback",
     )
+    db.add(example)
     db.commit()
     db.refresh(fb)
+    db.refresh(example)
+    # Best-effort: make the verified example retrievable by future questions.
+    try:
+        retriever = build_retriever(
+            settings.chroma_persist_dir,
+            settings.embedding_model,
+            preload_embeddings=settings.retrieval_preload_embeddings,
+        )
+        retriever.index_verified_examples(
+            payload.workspace_id,
+            qlog.source_id,
+            [
+                VerifiedExampleDoc(
+                    example_id=str(example.id),
+                    question=qlog.question,
+                    sql=vr.sql,
+                    is_benchmark=False,
+                )
+            ],
+        )
+    except Exception:
+        logger.warning("Verified-example indexing failed", exc_info=True)
     return FeedbackResponse(
         id=fb.id,
         workspace_id=fb.workspace_id,
@@ -201,6 +229,57 @@ def verify_feedback(
         comment=fb.comment,
         verified=fb.verified,
         created_at=fb.created_at,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/overview",
+    response_model=OverviewSummaryResponse,
+)
+def get_workspace_overview(
+    workspace_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> OverviewSummaryResponse:
+    """Aggregate workspace overview counts from real backend data."""
+    _require_workspace(db, workspace_id, current_user)
+
+    connected_sources = int(
+        db.scalar(select(func.count(DataSource.id)).where(DataSource.workspace_id == workspace_id))
+        or 0
+    )
+    uploaded_datasets = int(
+        db.scalar(
+            select(func.count(UploadedDataset.id)).where(UploadedDataset.workspace_id == workspace_id)
+        )
+        or 0
+    )
+
+    total_tables = 0
+    total_records = 0
+    meta_rows = db.scalars(
+        select(SchemaMetadata).where(SchemaMetadata.workspace_id == workspace_id)
+    ).all()
+    for meta in meta_rows:
+        try:
+            tables = json.loads(meta.tables_json or "[]")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(tables, list):
+            continue
+        for table in tables:
+            if not isinstance(table, dict):
+                continue
+            total_tables += 1
+            row_count = table.get("row_count", 0)
+            if isinstance(row_count, (int, float)):
+                total_records += int(row_count)
+
+    return OverviewSummaryResponse(
+        connected_sources=connected_sources,
+        total_tables=total_tables,
+        total_records=total_records,
+        uploaded_datasets=uploaded_datasets,
     )
 
 
@@ -316,7 +395,7 @@ def refresh_pin(
 
     src = _require_source(db, workspace_id, pin.source_id)
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         dialect = adapter.get_dialect()
         vr, vq = validate_sql(
@@ -377,7 +456,7 @@ def generate_insights(
         )
     )
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         items = generate_deterministic_insights(
             db,

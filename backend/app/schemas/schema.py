@@ -16,6 +16,10 @@ class ColumnProfile(BaseModel):
     null_pct: float = Field(ge=0.0, le=100.0)
     unique_pct: float = Field(ge=0.0, le=100.0)
     sample_values: list[str] = Field(default_factory=list)
+    # Additive (Track D D2/D3): human-readable name + discovered role.
+    display_name: str = ""
+    column_role: Literal["measure", "dimension", "date", "identifier", "text"] = "text"
+    pk_candidate: bool = False
 
 
 class TableProfile(BaseModel):
@@ -25,6 +29,16 @@ class TableProfile(BaseModel):
     schema_name: str = "public"
     row_count: int = Field(ge=0)
     columns: list[ColumnProfile] = Field(default_factory=list)
+    # Additive (Track D D3): discovered table role & persisted user description.
+    table_role: Literal["fact", "dimension"] = "dimension"
+    description: str = ""
+
+
+class SuggestedQuestionsResponse(BaseModel):
+    """Dataset-specific suggested questions (additive Track D response)."""
+
+    source_id: str
+    questions: list[str] = Field(default_factory=list)
 
 
 class RelationshipProfile(BaseModel):
@@ -73,3 +87,9 @@ class SchemaPrivacyUpdateRequest(BaseModel):
     """Toggle sample value sharing for a profiled source."""
 
     send_sample_values: bool
+
+
+class TableDescriptionUpdateRequest(BaseModel):
+    """Persist a user-edited description for a profiled table."""
+
+    description: str = Field(max_length=2000)

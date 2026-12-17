@@ -5,6 +5,28 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/runtime": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Get Runtime Settings",
+        "description": "Return non-secret runtime execution limits and feature flags.",
+        "operationId": "get_runtime_settings_api_runtime_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -2068,6 +2090,74 @@
         }
       }
     },
+    "/api/workspaces/{workspace_id}/sources/{source_id}/suggested-questions": {
+      "get": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Get Suggested Questions",
+        "description": "Return dataset-specific suggested questions built from the profiled schema.",
+        "operationId": "get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SuggestedQuestionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspace_id}/sources/{source_id}/schema/privacy": {
       "patch": {
         "tags": [
@@ -2118,6 +2208,93 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SchemaPrivacyUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaDiscoveryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/sources/{source_id}/schema/tables/{table_name}": {
+      "patch": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Update Table Description",
+        "description": "Persist a user-edited description for a profiled table.",
+        "operationId": "update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            }
+          },
+          {
+            "name": "table_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Name"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableDescriptionUpdateRequest"
               }
             }
           }
@@ -2714,6 +2891,302 @@
         }
       }
     },
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
+      "get": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Get Dataset Detail",
+        "description": "Return dataset metadata, persisted analytics, and initial preview page.",
+        "operationId": "get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetDetailResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Delete Dataset",
+        "description": "Delete dataset, drop its staging table, remove uploaded file, and clean source.",
+        "operationId": "delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/analytics/refresh": {
+      "post": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Refresh Dataset Analytics",
+        "description": "Recompute and persist dataset analytics from the stored uploaded file.",
+        "operationId": "refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetAnalytics"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/preview": {
+      "get": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Get Dataset Preview",
+        "description": "Return searchable, paginated preview rows for an uploaded dataset.",
+        "operationId": "get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Search"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
+            }
+          },
+          {
+            "name": "page_size",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 25,
+              "title": "Page Size"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetPreviewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/workspaces/{workspace_id}/datasets/{dataset_id}/profile": {
       "post": {
         "tags": [
@@ -2884,14 +3357,83 @@
         }
       }
     },
-    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
-      "delete": {
+    "/api/workspaces/{workspace_id}/datasets/upload-zip": {
+      "post": {
         "tags": [
           "datasets"
         ],
-        "summary": "Delete Dataset",
-        "description": "Delete dataset, drop its staging table, remove uploaded file, and clean source.",
-        "operationId": "delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete",
+        "summary": "Upload Zip Dataset",
+        "description": "Upload a .zip bundle, securely extract, profile all files, and detect relationships.",
+        "operationId": "upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZipUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/relationships": {
+      "put": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Review Zip Relationships",
+        "description": "Confirm, edit, or reject detected relationships for an uploaded dataset.",
+        "operationId": "review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put",
         "parameters": [
           {
             "name": "dataset_id",
@@ -2928,9 +3470,30 @@
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZipRelationshipReviewRequest"
+              }
+            }
+          }
+        },
         "responses": {
-          "204": {
-            "description": "Successful Response"
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RelationshipProfile"
+                  },
+                  "title": "Response Review Zip Relationships Api Workspaces  Workspace Id  Datasets  Dataset Id  Relationships Put"
+                }
+              }
+            }
           },
           "422": {
             "description": "Validation Error",
@@ -3362,6 +3925,20 @@
         ],
         "title": "Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post"
       },
+      "Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"
+      },
       "CancelResponse": {
         "properties": {
           "query_log_id": {
@@ -3385,6 +3962,60 @@
         ],
         "title": "CancelResponse",
         "description": "Response for POST /api/ask/{query_id}/cancel."
+      },
+      "CategoricalColumnStats": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "unique_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Unique Count"
+          },
+          "top_values": {
+            "items": {
+              "$ref": "#/components/schemas/CategoryFrequency"
+            },
+            "type": "array",
+            "title": "Top Values"
+          }
+        },
+        "type": "object",
+        "required": [
+          "column",
+          "unique_count"
+        ],
+        "title": "CategoricalColumnStats",
+        "description": "Frequency distribution for a categorical/text column."
+      },
+      "CategoryFrequency": {
+        "properties": {
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "count",
+          "pct"
+        ],
+        "title": "CategoryFrequency",
+        "description": "Frequency and share of one categorical value."
       },
       "ClarificationOption": {
         "properties": {
@@ -3457,6 +4088,28 @@
             },
             "type": "array",
             "title": "Sample Values"
+          },
+          "display_name": {
+            "type": "string",
+            "title": "Display Name",
+            "default": ""
+          },
+          "column_role": {
+            "type": "string",
+            "enum": [
+              "measure",
+              "dimension",
+              "date",
+              "identifier",
+              "text"
+            ],
+            "title": "Column Role",
+            "default": "text"
+          },
+          "pk_candidate": {
+            "type": "boolean",
+            "title": "Pk Candidate",
+            "default": false
           }
         },
         "type": "object",
@@ -3494,6 +4147,30 @@
         ],
         "title": "ConfidenceFactor",
         "description": "Individual feature contribution to confidence."
+      },
+      "CorrelationMatrix": {
+        "properties": {
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "matrix": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Matrix"
+          }
+        },
+        "type": "object",
+        "title": "CorrelationMatrix",
+        "description": "Pearson correlation matrix across numerical columns."
       },
       "DataSourceRegisterRequest": {
         "properties": {
@@ -3621,6 +4298,175 @@
         "title": "DataSourceTestResponse",
         "description": "Result of testing connectivity and read-only enforcement."
       },
+      "DatasetAnalytics": {
+        "properties": {
+          "file_name": {
+            "type": "string",
+            "title": "File Name"
+          },
+          "file_size_bytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "File Size Bytes"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count"
+          },
+          "column_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Column Count"
+          },
+          "duplicate_rows": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duplicate Rows"
+          },
+          "total_null_cells": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Null Cells"
+          },
+          "chunked_streaming": {
+            "type": "boolean",
+            "title": "Chunked Streaming",
+            "default": false
+          },
+          "columns": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetColumnOverview"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "numeric_stats": {
+            "items": {
+              "$ref": "#/components/schemas/NumericColumnStats"
+            },
+            "type": "array",
+            "title": "Numeric Stats"
+          },
+          "categorical_stats": {
+            "items": {
+              "$ref": "#/components/schemas/CategoricalColumnStats"
+            },
+            "type": "array",
+            "title": "Categorical Stats"
+          },
+          "correlation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorrelationMatrix"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "computed_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Computed At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file_name",
+          "file_size_bytes",
+          "row_count",
+          "column_count",
+          "duplicate_rows",
+          "total_null_cells",
+          "computed_at"
+        ],
+        "title": "DatasetAnalytics",
+        "description": "Complete statistical, categorical, correlation, and overview analytics."
+      },
+      "DatasetColumnOverview": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "original_name": {
+            "type": "string",
+            "title": "Original Name"
+          },
+          "data_type": {
+            "type": "string",
+            "title": "Data Type"
+          },
+          "null_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Null Count"
+          },
+          "null_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Null Pct"
+          },
+          "unique_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Unique Count"
+          },
+          "unique_pct": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Unique Pct"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "original_name",
+          "data_type",
+          "null_count",
+          "null_pct",
+          "unique_count",
+          "unique_pct"
+        ],
+        "title": "DatasetColumnOverview",
+        "description": "Per-column overview combining type, nulls, and uniqueness."
+      },
+      "DatasetDetailResponse": {
+        "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetResponse"
+          },
+          "analytics": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetAnalytics"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DatasetPreviewResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset"
+        ],
+        "title": "DatasetDetailResponse",
+        "description": "Full dataset record, computed analytics, and initial preview page."
+      },
       "DatasetImportRequest": {
         "properties": {
           "sheet_name": {
@@ -3652,6 +4498,53 @@
         "type": "object",
         "title": "DatasetImportRequest",
         "description": "Parameters for importing a profiled dataset into workspace staging."
+      },
+      "DatasetPreviewResponse": {
+        "properties": {
+          "dataset_id": {
+            "type": "string",
+            "title": "Dataset Id"
+          },
+          "columns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Columns"
+          },
+          "rows": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "total_rows": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Total Rows"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "page_size": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page Size"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset_id",
+          "total_rows",
+          "page",
+          "page_size"
+        ],
+        "title": "DatasetPreviewResponse",
+        "description": "Paginated, searchable preview rows for an uploaded dataset."
       },
       "DatasetProfileRequest": {
         "properties": {
@@ -3718,7 +4611,9 @@
             "type": "string",
             "enum": [
               "csv",
-              "xlsx"
+              "xlsx",
+              "json",
+              "zip"
             ],
             "title": "File Type"
           },
@@ -3758,6 +4653,11 @@
           "status": {
             "type": "string",
             "title": "Status"
+          },
+          "file_size_bytes": {
+            "type": "integer",
+            "title": "File Size Bytes",
+            "default": 0
           },
           "row_count": {
             "type": "integer",
@@ -4121,6 +5021,36 @@
         "title": "HealthResponse",
         "description": "Response payload for GET /api/health."
       },
+      "HistogramBin": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "low": {
+            "type": "number",
+            "title": "Low"
+          },
+          "high": {
+            "type": "number",
+            "title": "High"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "low",
+          "high",
+          "count"
+        ],
+        "title": "HistogramBin",
+        "description": "Histogram bin for a numerical column."
+      },
       "HistoryItem": {
         "properties": {
           "id": {
@@ -4385,6 +5315,116 @@
         "title": "MetricTestResponse",
         "description": "Result of validating and executing a metric expression."
       },
+      "NumericColumnStats": {
+        "properties": {
+          "column": {
+            "type": "string",
+            "title": "Column"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Count"
+          },
+          "min": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min"
+          },
+          "max": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max"
+          },
+          "mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mean"
+          },
+          "median": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Median"
+          },
+          "std": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Std"
+          },
+          "q1": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q1"
+          },
+          "q3": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q3"
+          },
+          "outlier_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Outlier Count",
+            "default": 0
+          },
+          "histogram": {
+            "items": {
+              "$ref": "#/components/schemas/HistogramBin"
+            },
+            "type": "array",
+            "title": "Histogram"
+          }
+        },
+        "type": "object",
+        "required": [
+          "column",
+          "count"
+        ],
+        "title": "NumericColumnStats",
+        "description": "Summary statistics and distribution for a numerical column."
+      },
       "PinCreateRequest": {
         "properties": {
           "workspace_id": {
@@ -4615,6 +5655,132 @@
         ],
         "title": "RelationshipProfile",
         "description": "Foreign key or inferred join relationship between two tables."
+      },
+      "ReviewedRelationship": {
+        "properties": {
+          "from_table": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "From Table"
+          },
+          "from_column": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "From Column"
+          },
+          "to_table": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "To Table"
+          },
+          "to_column": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "To Column"
+          },
+          "cardinality": {
+            "type": "string",
+            "enum": [
+              "one_to_many",
+              "many_to_one",
+              "one_to_one"
+            ],
+            "title": "Cardinality",
+            "default": "many_to_one"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_table",
+          "from_column",
+          "to_table",
+          "to_column"
+        ],
+        "title": "ReviewedRelationship",
+        "description": "User-reviewed relationship between two tables in an uploaded ZIP dataset."
+      },
+      "RuntimeSettingsResponse": {
+        "properties": {
+          "app_env": {
+            "type": "string",
+            "title": "App Env"
+          },
+          "auth_enabled": {
+            "type": "boolean",
+            "title": "Auth Enabled"
+          },
+          "llm_provider": {
+            "type": "string",
+            "title": "Llm Provider"
+          },
+          "llm_model": {
+            "type": "string",
+            "title": "Llm Model"
+          },
+          "llm_model_fast": {
+            "type": "string",
+            "title": "Llm Model Fast"
+          },
+          "num_candidates": {
+            "type": "integer",
+            "title": "Num Candidates"
+          },
+          "query_timeout_s": {
+            "type": "integer",
+            "title": "Query Timeout S"
+          },
+          "row_limit": {
+            "type": "integer",
+            "title": "Row Limit"
+          },
+          "confidence_abstain": {
+            "type": "number",
+            "title": "Confidence Abstain"
+          },
+          "send_sample_values": {
+            "type": "boolean",
+            "title": "Send Sample Values"
+          },
+          "insights_enabled": {
+            "type": "boolean",
+            "title": "Insights Enabled"
+          },
+          "daily_question_quota": {
+            "type": "integer",
+            "title": "Daily Question Quota"
+          },
+          "daily_llm_budget_usd": {
+            "type": "number",
+            "title": "Daily Llm Budget Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_env",
+          "auth_enabled",
+          "llm_provider",
+          "llm_model",
+          "llm_model_fast",
+          "num_candidates",
+          "query_timeout_s",
+          "row_limit",
+          "confidence_abstain",
+          "send_sample_values",
+          "insights_enabled",
+          "daily_question_quota",
+          "daily_llm_budget_usd"
+        ],
+        "title": "RuntimeSettingsResponse",
+        "description": "Non-secret runtime guardrails and configuration for the UI."
       },
       "SchemaDiscoveryResponse": {
         "properties": {
@@ -5057,6 +6223,42 @@
         "title": "ServerSourceCatalogItem",
         "description": "Public metadata for a server-configured data source."
       },
+      "SuggestedQuestionsResponse": {
+        "properties": {
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "questions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Questions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source_id"
+        ],
+        "title": "SuggestedQuestionsResponse",
+        "description": "Dataset-specific suggested questions (additive Track D response)."
+      },
+      "TableDescriptionUpdateRequest": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "title": "TableDescriptionUpdateRequest",
+        "description": "Persist a user-edited description for a profiled table."
+      },
       "TableProfile": {
         "properties": {
           "name": {
@@ -5079,6 +6281,20 @@
             },
             "type": "array",
             "title": "Columns"
+          },
+          "table_role": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "dimension"
+            ],
+            "title": "Table Role",
+            "default": "dimension"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
           }
         },
         "type": "object",
@@ -5141,6 +6357,22 @@
             "maximum": 100.0,
             "minimum": 0.0,
             "title": "Null Pct"
+          },
+          "converted_type": {
+            "type": "string",
+            "title": "Converted Type",
+            "default": ""
+          },
+          "conversion_failures": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Conversion Failures",
+            "default": 0
+          },
+          "date_ambiguous": {
+            "type": "boolean",
+            "title": "Date Ambiguous",
+            "default": false
           }
         },
         "type": "object",
@@ -5345,6 +6577,133 @@
         ],
         "title": "WorkspaceUpdateRequest",
         "description": "Payload for PATCH /api/workspaces/{workspace_id}."
+      },
+      "ZipFileSummary": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "table_name": {
+            "type": "string",
+            "title": "Table Name"
+          },
+          "file_type": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "xlsx",
+              "json"
+            ],
+            "title": "File Type"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count"
+          },
+          "column_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Column Count"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "table_name",
+          "file_type",
+          "row_count",
+          "column_count"
+        ],
+        "title": "ZipFileSummary",
+        "description": "Per-file extraction and staging summary inside a ZIP dataset bundle."
+      },
+      "ZipRelationshipReviewRequest": {
+        "properties": {
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedRelationship"
+            },
+            "type": "array",
+            "title": "Relationships"
+          }
+        },
+        "type": "object",
+        "title": "ZipRelationshipReviewRequest",
+        "description": "Confirm, edit, or reject detected relationships for a ZIP dataset."
+      },
+      "ZipSkippedFile": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "reason"
+        ],
+        "title": "ZipSkippedFile",
+        "description": "Unsupported or malformed file skipped during ZIP extraction."
+      },
+      "ZipUploadResponse": {
+        "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetResponse"
+          },
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "files_processed": {
+            "items": {
+              "$ref": "#/components/schemas/ZipFileSummary"
+            },
+            "type": "array",
+            "title": "Files Processed"
+          },
+          "skipped_files": {
+            "items": {
+              "$ref": "#/components/schemas/ZipSkippedFile"
+            },
+            "type": "array",
+            "title": "Skipped Files"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/TableProfile"
+            },
+            "type": "array",
+            "title": "Tables"
+          },
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/RelationshipProfile"
+            },
+            "type": "array",
+            "title": "Relationships"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "source_id"
+        ],
+        "title": "ZipUploadResponse",
+        "description": "Unified multi-file ZIP upload, profiling, and relationship-detection result."
       }
     }
   }

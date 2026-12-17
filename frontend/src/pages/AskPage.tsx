@@ -14,8 +14,10 @@ import {
 import { useParams } from "react-router-dom";
 import {
   isMockModeEnabled,
+  listWorkspaceSources,
   submitAskClarification,
   submitAskQuestion,
+  type WorkspaceSourceSummary,
 } from "@/api/ask";
 import type { AskClarifyRequest, AskThreadItem } from "@/api/types";
 import { AnswerCard } from "@/components/ask/AnswerCard";
@@ -45,12 +47,28 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
 
   const [question, setQuestion] = useState("");
   const [thread, setThread] = useState<AskThreadItem[]>([]);
+  const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState("demo_shop");
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const mockMode = isMockModeEnabled();
   const isBackendBlocking = !mockMode && health.isError;
   const composerDisabled = !hasConfirmedSource || isBackendBlocking;
+  const activeSource = sources.find((s) => s.id === selectedSourceId) ?? sources[0];
+  const activeSourceLabel = activeSource?.name ?? "demo_shop";
+
+  useEffect(() => {
+    if (mockMode) return;
+    void listWorkspaceSources().then((items) => {
+      setSources(items);
+      if (items.length > 0) {
+        setSelectedSourceId((prev) =>
+          items.some((s) => s.id === prev) ? prev : items[0].id
+        );
+      }
+    });
+  }, [mockMode]);
 
   useEffect(() => {
     const controllers = controllersRef.current;
@@ -90,7 +108,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
     const pendingItem: AskThreadItem = {
       id: itemId,
       question: trimmed,
-      connection_id: "demo_shop",
+      connection_id: selectedSourceId,
       created_at: new Date().toISOString(),
       is_running: true,
       current_stage: "understanding",
@@ -104,7 +122,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
 
     try {
       const response = await submitAskQuestion(
-        { question: trimmed, connection_id: "demo_shop" },
+        { question: trimmed, connection_id: selectedSourceId },
         {
           signal: controller.signal,
           onStage: (stage) => {
@@ -240,8 +258,22 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="primary">
                 <Database className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>demo_shop (read-only)</span>
+                <span>{activeSourceLabel} (read-only)</span>
               </Badge>
+              {sources.length > 1 ? (
+                <select
+                  aria-label="Select data source"
+                  value={selectedSourceId}
+                  onChange={(e) => setSelectedSourceId(e.target.value)}
+                  className="h-7 rounded-md border border-border bg-surface px-2 text-caption text-text"
+                >
+                  {sources.map((src) => (
+                    <option key={src.id} value={src.id}>
+                      {src.name} ({src.dialect})
+                    </option>
+                  ))}
+                </select>
+              ) : null}
               <Badge variant="neutral">
                 <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>10s limit · 1,000 row cap</span>
@@ -251,15 +283,15 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
               ) : null}
             </div>
 
-            <h1 className="mt-4 text-h1 font-semibold text-text">
+            <h1 className="mt-5 text-h1 font-semibold tracking-tight text-text sm:text-[32px] sm:leading-[40px]">
               Ask about your business
             </h1>
-            <p className="mt-1.5 text-lead text-text-muted">
+            <p className="mt-2 max-w-2xl text-lead text-text-muted">
               Get verified answers with plain-English explanations, charts, and
               calibrated confidence scores.
             </p>
             <p className="mt-2 text-caption text-text-muted">
-              Data freshness: Ready for read-only queries on demo_shop
+              Data freshness: Ready for read-only queries on {activeSourceLabel}
             </p>
 
             <div className="mt-6">
@@ -276,7 +308,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
                       setQuestion(item);
                       textareaRef.current?.focus();
                     }}
-                    className="rounded-full border border-border bg-surface px-3.5 py-1.5 text-small font-medium text-text transition-colors duration-fast hover:border-primary/40 hover:bg-primary-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="rounded-full border border-border/80 bg-surface px-3.5 py-1.5 text-small font-medium text-text transition-all duration-fast hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary-soft/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {item}
                   </button>
@@ -325,7 +357,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
       </PageContainer>
 
       {/* Fixed bottom composer (above MobileTabBar on <640px) */}
-      <div className="sticky bottom-14 z-10 border-t border-border bg-bg/95 px-4 py-3 backdrop-blur-sm sm:bottom-0 sm:px-6 lg:px-8">
+      <div className="sticky bottom-14 z-10 border-t border-border/70 bg-bg/90 px-4 py-3.5 backdrop-blur-md sm:bottom-0 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-[820px]">
           {!hasConfirmedSource ? (
             <p

@@ -1,0 +1,22 @@
+{
+  "dataset": "demo_shop",
+  "summary": {
+    "total": 110,
+    "execution_accuracy": 0.0,
+    "execution_accuracy_ci": [
+      0.0,
+      0.0
+    ],
+    "confident_wrong_rate": 0.0,
+    "abstain_rate": 0.0,
+    "clarification_rate": 1.0,
+    "false_clarification_rate": 0.0,
+    "unsafe_blocked_rate": 1.0,
+    "median_latency_ms": 1.5,
+    "avg_cost_usd": 0.000273,
+    "ece": 0.0,
+    "brier": 0.0,
+    "dataset": "demo_shop",
+    "config": "F_full_confidence_abstain"
+  }
+}

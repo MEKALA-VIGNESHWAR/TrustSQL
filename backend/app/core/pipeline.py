@@ -33,6 +33,11 @@ from app.core.explainer import (
     select_chart_hint,
 )
 from app.core.generator import EvaluatedCandidate, generate_and_rank_candidates
+from app.core.retrieval import (
+    JoinEdge,
+    build_retriever,
+    format_retrieval_context,
+)
 from app.core.semantic import match_semantic_terms
 from app.core.usage import enforce_usage_quotas
 from app.db.models import (
@@ -368,7 +373,7 @@ async def run_ask_pipeline(
     _update_stage(db, query_log, "finding_data")
     dsn = decrypt_secret(source.encrypted_dsn, settings.encryption_key)
     dialect: Any = "sqlite" if source.dialect == "sqlite" else "postgresql"
-    adapter = build_adapter(source.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(source.dialect, dsn, timeout_s=settings.query_timeout_s, schema=source.staging_schema or None)
 
     try:
         if schema_meta is not None:
@@ -412,6 +417,67 @@ async def run_ask_pipeline(
             for m in matched_sem.get("metrics", [])
         ]
 
+        # Retrieval (best-effort): surface verified examples + value hints + Steiner join tables.
+        # Any failure (empty store, embedder unavailable) falls back to full schema
+        # without examples context, preserving the previous behaviour.
+        examples_context = ""
+        has_verified_examples = False
+        retrieval_top_score = 0.7
+        try:
+            join_edges: list[JoinEdge] = []
+            if schema_meta is not None and schema_meta.relationships_json:
+                for rel in json.loads(schema_meta.relationships_json):
+                    if rel.get("origin") == "enforced":
+                        join_edges.append(
+                            JoinEdge(
+                                from_table=str(rel["from_table"]),
+                                from_column=str(rel["from_column"]),
+                                to_table=str(rel["to_table"]),
+                                to_column=str(rel["to_column"]),
+                                origin="enforced",
+                                approved=True,
+                            )
+                        )
+            if semantic_layer is not None:
+                for srel in semantic_layer.relationships:
+                    if srel.status == "confirmed":
+                        join_edges.append(
+                            JoinEdge(
+                                from_table=srel.from_table,
+                                from_column=srel.from_column,
+                                to_table=srel.to_table,
+                                to_column=srel.to_column,
+                                origin="inferred",
+                                approved=True,
+                            )
+                        )
+
+            retriever = build_retriever(
+                settings.chroma_persist_dir,
+                settings.embedding_model,
+                preload_embeddings=settings.retrieval_preload_embeddings,
+            )
+            retrieval_result = retriever.retrieve(
+                workspace_id=query_log.workspace_id,
+                source_id=source.id,
+                question=effective_question,
+                top_k=settings.retrieval_top_k,
+                join_edges=join_edges or None,
+            )
+            examples_context = format_retrieval_context(retrieval_result)
+            has_verified_examples = bool(retrieval_result.verified_examples)
+            if retrieval_result.seed_tables:
+                retrieval_top_score = 0.85
+            if len(tables) > 8 and retrieval_result.expanded_tables:
+                keep = {t.lower() for t in retrieval_result.expanded_tables}
+                filtered = [t for t in tables if t.name.lower() in keep]
+                if filtered:
+                    schema_context, _ = _build_schema_context(
+                        filtered, include_samples=include_samples
+                    )
+        except Exception:
+            logger.warning("Retrieval failed; continuing without examples", exc_info=True)
+
         # Stage 3-5: Writing query, Safety checks, Running
         _update_stage(db, query_log, "writing_query")
         provider = llm_provider or build_llm_provider(settings)
@@ -423,7 +489,7 @@ async def run_ask_pipeline(
             question=effective_question,
             schema_context=schema_context,
             semantic_context=semantic_context,
-            examples_context="",
+            examples_context=examples_context,
             allowed_schema=allowed_schema,
             adapter=adapter,
             num_candidates=settings.num_candidates,
@@ -432,6 +498,7 @@ async def run_ask_pipeline(
             timeout_s=settings.query_timeout_s,
             llm_timeout_s=settings.llm_timeout_s,
             resolved_clarification=resolved_clarification,
+            has_verified_examples=has_verified_examples,
         )
     except Exception as exc:
         logger.exception("Ask pipeline failed", extra={"query_id": query_log.id})
@@ -559,8 +626,10 @@ async def run_ask_pipeline(
         validation_passed=selected.validation.valid,
         uses_approved_metric=selected.uses_approved_metric,
         assumptions_count=len(combined_assumptions),
+        retrieval_top_score=retrieval_top_score,
         repair_used=gen.repair_used,
         sanity_flag_count=sanity_count,
+        verified_example_similarity=0.85 if has_verified_examples else 0.0,
     )
     confidence_artifact = load_confidence_model(settings.confidence_model_path)
     confidence, factors = score_confidence(feats, artifact=confidence_artifact)
