@@ -1,6 +1,7 @@
 """File upload, profiling, isolated staging import, and cleanup endpoints."""
 
 import json
+import shutil
 from pathlib import Path
 from typing import Annotated, Literal, cast
 from uuid import uuid4
@@ -11,10 +12,13 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_workspace_for_user
+from app.api.schema import _index_profile_for_retrieval
 from app.api.sources import build_adapter
 from app.config import Settings, get_settings
 from app.core.crypto import encrypt_secret
 from app.core.errors import AppError
+from app.core.profiler import profile_source
+from app.core.semantic import bootstrap_semantic_draft
 from app.core.uploads import (
     build_quality_profile,
     drop_staging_table,
@@ -23,14 +27,25 @@ from app.core.uploads import (
     sanitize_identifier,
     sniff_and_validate_upload,
 )
+from app.core.zip_bundle import extract_zip_bundle_securely, stage_zip_entries
 from app.db.adapters.base import compute_schema_hash
-from app.db.models import DataSource, UploadedDataset, Workspace
+from app.db.models import (
+    DataSource,
+    SchemaMetadata,
+    SemanticLayerVersion,
+    UploadedDataset,
+    Workspace,
+)
 from app.db.session import get_db, get_engine
+from app.schemas.schema import RelationshipProfile, TableProfile
+from app.schemas.semantic import SemanticLayerPayload, SemanticRelationshipDef
 from app.schemas.uploads import (
     DatasetImportRequest,
     DatasetProfileRequest,
     DatasetQualityProfile,
     DatasetResponse,
+    ZipRelationshipReviewRequest,
+    ZipUploadResponse,
 )
 
 router = APIRouter(tags=["datasets"])
@@ -58,7 +73,7 @@ def _to_dataset_response(ds: UploadedDataset) -> DatasetResponse:
     sheets = [str(s) for s in json.loads(ds.sheet_names_json)]
     raw_profile = json.loads(ds.profile_json)
     profile = DatasetQualityProfile.model_validate(raw_profile) if raw_profile else None
-    file_type = cast(Literal["csv", "xlsx"], ds.file_type)
+    file_type = cast(Literal["csv", "xlsx", "json", "zip"], ds.file_type)
     return DatasetResponse(
         id=ds.id,
         workspace_id=ds.workspace_id,
@@ -335,8 +350,246 @@ def delete_dataset(
 
     file_path = Path(ds.file_path)
     if file_path.exists():
-        file_path.unlink()
+        if file_path.is_dir():
+            shutil.rmtree(file_path, ignore_errors=True)
+        else:
+            file_path.unlink()
 
     db.delete(ds)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/workspaces/{workspace_id}/datasets/upload-zip",
+    response_model=ZipUploadResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def upload_zip_dataset(
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+    file: Annotated[UploadFile, File(...)],
+) -> ZipUploadResponse:
+    """Upload a .zip bundle, securely extract, profile all files, and detect relationships."""
+    raw_bytes = file.file.read()
+    filename = file.filename or "bundle.zip"
+    dataset_id = str(uuid4())
+
+    ws_dir = Path(settings.upload_staging_dir) / workspace.id
+    extract_dir = ws_dir / f"zip_{dataset_id}"
+
+    try:
+        extraction = extract_zip_bundle_securely(
+            raw_bytes,
+            extract_dir,
+            max_upload_mb=settings.max_upload_mb,
+            max_uncompressed_mb=settings.max_zip_uncompressed_mb,
+        )
+        rw_engine, staging_schema, ro_dialect, ro_dsn = _get_staging_target(
+            settings, workspace.id, dataset_id
+        )
+        summaries, parse_skipped, staged_tables, first_profile = stage_zip_entries(
+            extraction.entries,
+            rw_engine=rw_engine,
+            staging_schema=staging_schema or None,
+        )
+    except Exception:
+        shutil.rmtree(extract_dir, ignore_errors=True)
+        raise
+
+    all_skipped = [*extraction.skipped, *parse_skipped]
+    total_rows = sum(s.row_count for s in summaries)
+
+    adapter = build_adapter(
+        ro_dialect, ro_dsn, timeout_s=settings.query_timeout_s, schema=staging_schema or None
+    )
+    try:
+        ro_check = adapter.test()
+        if not ro_check.is_readonly:
+            raise AppError(
+                code="READONLY_VERIFICATION_FAILED",
+                message=ro_check.reason,
+                status_code=400,
+            )
+        schema_hash, tables, relationships, entity_drafts, _, _ = profile_source(
+            adapter, include_samples=settings.send_sample_values
+        )
+    finally:
+        adapter.close()
+
+    encrypted_dsn = encrypt_secret(ro_dsn, settings.encryption_key)
+    bundle_label = Path(filename).stem or "zip_bundle"
+    src = DataSource(
+        workspace_id=workspace.id,
+        catalog_id=f"upload:{dataset_id}",
+        name=f"ZIP Bundle: {bundle_label}",
+        dialect=ro_dialect,
+        encrypted_dsn=encrypted_dsn,
+        status="verified",
+        schema_hash=schema_hash,
+        staging_schema=staging_schema,
+    )
+    db.add(src)
+    db.flush()
+
+    db.add(
+        SchemaMetadata(
+            workspace_id=workspace.id,
+            source_id=src.id,
+            schema_hash=schema_hash,
+            send_sample_values=settings.send_sample_values,
+            tables_json=json.dumps([t.model_dump() for t in tables]),
+            relationships_json=json.dumps([r.model_dump() for r in relationships]),
+            entity_drafts_json=json.dumps([e.model_dump() for e in entity_drafts]),
+        )
+    )
+
+    draft_layer = bootstrap_semantic_draft(tables, relationships)
+    db.add(
+        SemanticLayerVersion(
+            workspace_id=workspace.id,
+            source_id=src.id,
+            version=1,
+            status="inferred",
+            definition_json=draft_layer.model_dump_json(),
+            created_by=workspace.owner_id,
+        )
+    )
+
+    ds = UploadedDataset(
+        id=dataset_id,
+        workspace_id=workspace.id,
+        original_filename=filename,
+        file_type="zip",
+        file_path=str(extract_dir),
+        sheet_names_json=json.dumps([s.table_name for s in summaries]),
+        selected_sheet=staged_tables[0],
+        table_name=",".join(staged_tables),
+        staging_schema=staging_schema,
+        source_id=src.id,
+        status="imported",
+        row_count=total_rows,
+        profile_json=json.dumps(first_profile.model_dump()) if first_profile else "{}",
+    )
+    db.add(ds)
+    db.commit()
+    db.refresh(ds)
+
+    _index_profile_for_retrieval(settings, workspace.id, src.id, tables)
+
+    return ZipUploadResponse(
+        dataset=_to_dataset_response(ds),
+        source_id=src.id,
+        files_processed=summaries,
+        skipped_files=all_skipped,
+        tables=tables,
+        relationships=relationships,
+    )
+
+
+@router.put(
+    "/workspaces/{workspace_id}/datasets/{dataset_id}/relationships",
+    response_model=list[RelationshipProfile],
+)
+def review_zip_relationships(
+    dataset_id: str,
+    payload: ZipRelationshipReviewRequest,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> list[RelationshipProfile]:
+    """Confirm, edit, or reject detected relationships for an uploaded dataset."""
+    ds = _get_dataset(db, workspace.id, dataset_id)
+    if not ds.source_id:
+        raise AppError(
+            code="SOURCE_NOT_FOUND",
+            message="Dataset has not been imported into a queryable source yet.",
+            status_code=400,
+        )
+
+    meta = db.scalar(
+        select(SchemaMetadata).where(
+            SchemaMetadata.source_id == ds.source_id,
+            SchemaMetadata.workspace_id == workspace.id,
+        )
+    )
+    if meta is None:
+        raise AppError(
+            code="SCHEMA_NOT_PROFILED",
+            message="Schema metadata not found for dataset.",
+            status_code=404,
+        )
+
+    known_tables = {
+        t.name.lower(): {c.name.lower() for c in t.columns}
+        for t in [TableProfile.model_validate(item) for item in json.loads(meta.tables_json)]
+    }
+
+    updated_rels: list[RelationshipProfile] = []
+    sem_rels: list[SemanticRelationshipDef] = []
+    for rel in payload.relationships:
+        if not rel.confirmed:
+            continue
+        ft = rel.from_table.strip()
+        fc = rel.from_column.strip()
+        tt = rel.to_table.strip()
+        tc = rel.to_column.strip()
+        if (
+            ft.lower() not in known_tables
+            or tt.lower() not in known_tables
+            or fc.lower() not in known_tables[ft.lower()]
+            or tc.lower() not in known_tables[tt.lower()]
+        ):
+            raise AppError(
+                code="INVALID_RELATIONSHIP",
+                message=f"Unknown table or column in relationship {ft}.{fc} -> {tt}.{tc}.",
+                status_code=400,
+            )
+        updated_rels.append(
+            RelationshipProfile(
+                from_table=ft,
+                from_column=fc,
+                to_table=tt,
+                to_column=tc,
+                origin="inferred",
+                confidence=1.0,
+            )
+        )
+        sem_rels.append(
+            SemanticRelationshipDef(
+                from_table=ft,
+                from_column=fc,
+                to_table=tt,
+                to_column=tc,
+                origin="manual",
+                status="confirmed",
+            )
+        )
+
+    meta.relationships_json = json.dumps([r.model_dump() for r in updated_rels])
+    db.add(meta)
+
+    latest_sem = db.scalar(
+        select(SemanticLayerVersion)
+        .where(
+            SemanticLayerVersion.source_id == ds.source_id,
+            SemanticLayerVersion.workspace_id == workspace.id,
+        )
+        .order_by(SemanticLayerVersion.version.desc())
+    )
+    if latest_sem is not None:
+        layer = SemanticLayerPayload.model_validate_json(latest_sem.definition_json)
+        layer.relationships = sem_rels
+        db.add(
+            SemanticLayerVersion(
+                workspace_id=workspace.id,
+                source_id=ds.source_id,
+                version=latest_sem.version + 1,
+                status="confirmed" if sem_rels else latest_sem.status,
+                definition_json=layer.model_dump_json(),
+                created_by=workspace.owner_id,
+            )
+        )
+
+    db.commit()
+    return updated_rels

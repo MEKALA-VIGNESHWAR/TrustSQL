@@ -848,6 +848,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/datasets/upload-zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Zip Dataset
+         * @description Upload a .zip bundle, securely extract, profile all files, and detect relationships.
+         */
+        post: operations["upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/relationships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Review Zip Relationships
+         * @description Confirm, edit, or reject detected relationships for an uploaded dataset.
+         */
+        put: operations["review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -994,6 +1034,11 @@ export interface components {
         };
         /** Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post */
         Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post */
+        Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post: {
             /** File */
             file: string;
         };
@@ -1169,7 +1214,7 @@ export interface components {
              * File Type
              * @enum {string}
              */
-            file_type: "csv" | "xlsx";
+            file_type: "csv" | "xlsx" | "json" | "zip";
             /** Sheet Names */
             sheet_names?: string[];
             /**
@@ -1583,6 +1628,31 @@ export interface components {
             confidence: number;
         };
         /**
+         * ReviewedRelationship
+         * @description User-reviewed relationship between two tables in an uploaded ZIP dataset.
+         */
+        ReviewedRelationship: {
+            /** From Table */
+            from_table: string;
+            /** From Column */
+            from_column: string;
+            /** To Table */
+            to_table: string;
+            /** To Column */
+            to_column: string;
+            /**
+             * Cardinality
+             * @default many_to_one
+             * @enum {string}
+             */
+            cardinality: "one_to_many" | "many_to_one" | "one_to_one";
+            /**
+             * Confirmed
+             * @default true
+             */
+            confirmed: boolean;
+        };
+        /**
          * SchemaDiscoveryResponse
          * @description Full schema discovery and profiling payload for a data source.
          */
@@ -1969,6 +2039,62 @@ export interface components {
         WorkspaceUpdateRequest: {
             /** Name */
             name: string;
+        };
+        /**
+         * ZipFileSummary
+         * @description Per-file extraction and staging summary inside a ZIP dataset bundle.
+         */
+        ZipFileSummary: {
+            /** Filename */
+            filename: string;
+            /** Table Name */
+            table_name: string;
+            /**
+             * File Type
+             * @enum {string}
+             */
+            file_type: "csv" | "xlsx" | "json";
+            /** Row Count */
+            row_count: number;
+            /** Column Count */
+            column_count: number;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * ZipRelationshipReviewRequest
+         * @description Confirm, edit, or reject detected relationships for a ZIP dataset.
+         */
+        ZipRelationshipReviewRequest: {
+            /** Relationships */
+            relationships?: components["schemas"]["ReviewedRelationship"][];
+        };
+        /**
+         * ZipSkippedFile
+         * @description Unsupported or malformed file skipped during ZIP extraction.
+         */
+        ZipSkippedFile: {
+            /** Filename */
+            filename: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ZipUploadResponse
+         * @description Unified multi-file ZIP upload, profiling, and relationship-detection result.
+         */
+        ZipUploadResponse: {
+            dataset: components["schemas"]["DatasetResponse"];
+            /** Source Id */
+            source_id: string;
+            /** Files Processed */
+            files_processed?: components["schemas"]["ZipFileSummary"][];
+            /** Skipped Files */
+            skipped_files?: components["schemas"]["ZipSkippedFile"][];
+            /** Tables */
+            tables?: components["schemas"]["TableProfile"][];
+            /** Relationships */
+            relationships?: components["schemas"]["RelationshipProfile"][];
         };
     };
     responses: never;
@@ -3569,6 +3695,81 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZipUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZipRelationshipReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelationshipProfile"][];
+                };
             };
             /** @description Validation Error */
             422: {

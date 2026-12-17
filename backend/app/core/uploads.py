@@ -1,6 +1,7 @@
 """Safe CSV/XLSX sniffing, zip-bomb checks, formula sanitization, and staging import."""
 
 import io
+import json
 import re
 import zipfile
 from pathlib import Path
@@ -143,7 +144,13 @@ def infer_and_coerce_types(df: pd.DataFrame) -> dict[int, dict[str, Any]]:
             failures = sum(
                 1 for v in values if not _is_null_token(v) and _to_number(v) is None
             )
-            df.isetitem(pos, series.map(_to_number))
+            coerced = series.map(_to_number)
+            non_null_nums = [x for x in coerced.tolist() if x is not None and not pd.isna(x)]
+            if non_null_nums and all(float(x).is_integer() for x in non_null_nums):
+                coerced = coerced.map(
+                    lambda x: int(x) if x is not None and not pd.isna(x) else pd.NA
+                ).astype("Int64")
+            df.isetitem(pos, coerced)
             info["converted_type"] = "number"
             info["conversion_failures"] = failures
             report[pos] = info
@@ -228,10 +235,10 @@ def sniff_and_validate_upload(
         )
 
     ext = Path(filename).suffix.lower()
-    if ext not in {".csv", ".xlsx"}:
+    if ext not in {".csv", ".xlsx", ".json"}:
         raise AppError(
             code="UNSUPPORTED_FILE_TYPE",
-            message="Only .csv and .xlsx files are supported.",
+            message="Only .csv, .xlsx, and .json files are supported.",
             status_code=400,
         )
 
@@ -245,6 +252,15 @@ def sniff_and_validate_upload(
         _validate_xlsx_archive(raw_bytes, max_zip_uncompressed_mb=max_zip_uncompressed_mb)
         sheets = _read_xlsx_sheet_names(raw_bytes)
         return "xlsx", sheets
+
+    if ext == ".json":
+        if b"\x00" in raw_bytes[:8192] or any(raw_bytes.startswith(sig) for sig in _BINARY_MAGIC):
+            raise AppError(
+                code="INVALID_FILE_CONTENT",
+                message="File extension is .json but content appears to be binary.",
+                status_code=400,
+            )
+        return "json", []
 
     # CSV content sniffing: reject binary headers or NUL bytes
     if b"\x00" in raw_bytes[:8192] or any(raw_bytes.startswith(sig) for sig in _BINARY_MAGIC):
@@ -326,6 +342,8 @@ def parse_upload_dataframe(
         df = _parse_csv_with_encoding_fallback(file_path)
     elif file_type == "xlsx":
         df = _parse_xlsx_values_only(file_path, sheet_name=sheet_name)
+    elif file_type == "json":
+        df = _parse_json_records(file_path)
     else:
         raise AppError(code="UNSUPPORTED_FILE_TYPE", message="Unsupported file type.", status_code=400)
 
@@ -439,6 +457,85 @@ def _parse_xlsx_values_only(file_path: Path, sheet_name: str | None) -> pd.DataF
         str(h) if h is not None else f"col_{i + 1}" for i, h in enumerate(rows[header_idx])
     ]
     return pd.DataFrame(data_rows, columns=headers)
+
+
+def _parse_json_records(file_path: Path) -> pd.DataFrame:
+    """Parse a JSON array of objects or NDJSON into a DataFrame safely."""
+    raw = file_path.read_bytes()
+    text_data: str | None = None
+    for enc in ("utf-8-sig", "utf-8", "cp1252", "latin-1"):
+        try:
+            text_data = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    if text_data is None:
+        raise AppError(
+            code="ENCODING_ERROR",
+            message="Unable to decode JSON file text encoding.",
+            status_code=400,
+        )
+
+    stripped = text_data.strip()
+    if not stripped:
+        raise AppError(code="EMPTY_FILE", message="JSON file is empty.", status_code=400)
+
+    records: list[dict[str, Any]] = []
+    try:
+        parsed = json.loads(stripped)
+        if isinstance(parsed, list):
+            records = [r for r in parsed if isinstance(r, dict)]
+        elif isinstance(parsed, dict):
+            # Support {"data": [...]} or single-record object
+            list_val = next((v for v in parsed.values() if isinstance(v, list)), None)
+            if list_val is not None:
+                records = [r for r in list_val if isinstance(r, dict)]
+            else:
+                records = [parsed]
+        else:
+            raise AppError(
+                code="MALFORMED_FILE",
+                message="JSON dataset must be an array of objects or NDJSON.",
+                status_code=400,
+            )
+    except json.JSONDecodeError:
+        # Try newline-delimited JSON
+        for line in stripped.splitlines():
+            line_s = line.strip()
+            if not line_s:
+                continue
+            try:
+                obj = json.loads(line_s)
+            except json.JSONDecodeError as exc:
+                raise AppError(
+                    code="MALFORMED_FILE",
+                    message="Failed to parse JSON or NDJSON dataset.",
+                    status_code=400,
+                ) from exc
+            if isinstance(obj, dict):
+                records.append(obj)
+
+    if not records:
+        raise AppError(
+            code="EMPTY_FILE",
+            message="JSON dataset contains no object records.",
+            status_code=400,
+        )
+    if len(records) > MAX_UPLOAD_ROWS:
+        raise AppError(
+            code="FILE_TOO_LARGE",
+            message=f"File has more than {MAX_UPLOAD_ROWS} rows (the supported limit).",
+            status_code=413,
+        )
+
+    normalized = [
+        {
+            str(k): json.dumps(v) if isinstance(v, (dict, list)) else v
+            for k, v in rec.items()
+        }
+        for rec in records
+    ]
+    return pd.DataFrame(normalized)
 
 
 def build_quality_profile(df: pd.DataFrame) -> DatasetQualityProfile:

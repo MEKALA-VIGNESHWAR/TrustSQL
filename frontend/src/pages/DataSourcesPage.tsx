@@ -8,11 +8,19 @@ import {
   ArrowRight,
   CheckCircle2,
   Database,
+  FileArchive,
   FileSpreadsheet,
+  GitBranch,
   Lock,
   Upload,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import {
+  confirmZipRelationships,
+  uploadZipDataset,
+  type DetectedRelationship,
+  type ZipUploadResult,
+} from "@/api/uploads";
 import { PageContainer, PageHeading } from "@/components/PageContainer";
 import { useToast } from "@/components/Toast";
 import { Badge } from "@/components/ui/badge";
@@ -29,7 +37,7 @@ interface SelectedFileInfo {
   type: string;
 }
 
-const ACCEPTED_EXTENSIONS = [".csv", ".xlsx", ".xls"];
+const ACCEPTED_EXTENSIONS = [".csv", ".xlsx", ".xls", ".json", ".zip"];
 const MAX_FILE_BYTES = 25 * 1024 * 1024;
 
 const ONBOARDING_STEPS = [
@@ -54,7 +62,13 @@ export function DataSourcesPage() {
   const [selectedFile, setSelectedFile] = useState<SelectedFileInfo | null>(
     null
   );
+  const [rawSelectedFile, setRawSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
+  const [zipUploading, setZipUploading] = useState(false);
+  const [zipResult, setZipResult] = useState<ZipUploadResult | null>(null);
+  const [reviewedRels, setReviewedRels] = useState<DetectedRelationship[]>([]);
+  const [relsSaved, setRelsSaved] = useState(false);
+  const [savingRels, setSavingRels] = useState(false);
 
   const handleDbSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -79,22 +93,75 @@ export function DataSourcesPage() {
     const validExt = ACCEPTED_EXTENSIONS.some((ext) => lower.endsWith(ext));
     if (!validExt) {
       setFileError(
-        "Unsupported file type. Upload a .csv, .xlsx, or .xls file."
+        "Unsupported file type. Upload a .csv, .xlsx, .xls, .json, or .zip file."
       );
       setSelectedFile(null);
+      setRawSelectedFile(null);
       return;
     }
     if (file.size > MAX_FILE_BYTES) {
       setFileError("File exceeds the 25 MB limit.");
       setSelectedFile(null);
+      setRawSelectedFile(null);
       return;
     }
     setSelectedFile({
       name: file.name,
       sizeKb: Math.max(1, Math.round(file.size / 1024)),
-      type: file.type || "Spreadsheet / CSV",
+      type: file.type || "Spreadsheet / CSV / ZIP",
     });
+    setRawSelectedFile(file);
+    setZipResult(null);
+    setRelsSaved(false);
     setCurrentStep(3);
+  };
+
+  const handleZipImport = async () => {
+    if (!rawSelectedFile) return;
+    setZipUploading(true);
+    setFileError(null);
+    try {
+      const result = await uploadZipDataset(rawSelectedFile);
+      setZipResult(result);
+      setReviewedRels(result.relationships);
+      setCurrentStep(4);
+      notify(
+        `Extracted ${result.files_processed.length} table(s) and detected ${result.relationships.length} relationship(s).`,
+        "success"
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "ZIP upload failed.";
+      setFileError(msg);
+      notify(msg);
+    } finally {
+      setZipUploading(false);
+    }
+  };
+
+  const handleToggleRel = (idx: number) => {
+    setReviewedRels((prev) =>
+      prev.map((rel, i) =>
+        i === idx ? { ...rel, confirmed: rel.confirmed === false } : rel
+      )
+    );
+    setRelsSaved(false);
+  };
+
+  const handleSaveRelationships = async () => {
+    if (!zipResult) return;
+    setSavingRels(true);
+    try {
+      await confirmZipRelationships(zipResult.dataset.id, reviewedRels);
+      setRelsSaved(true);
+      notify("Dataset relationships confirmed and ready for querying.", "success");
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : "Failed to save relationships.";
+      setFileError(msg);
+      notify(msg);
+    } finally {
+      setSavingRels(false);
+    }
   };
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -288,10 +355,10 @@ export function DataSourcesPage() {
           <div className="rounded-lg border border-border bg-surface p-5 space-y-4">
             <div>
               <h2 className="text-h3 font-semibold text-text">
-                Upload Excel or CSV Files
+                Upload Excel, CSV, JSON, or ZIP Bundle
               </h2>
               <p className="mt-1 text-small text-text-muted">
-                Accepted formats: .csv, .xlsx, .xls (up to 25 MB).
+                Accepted formats: .csv, .xlsx, .xls, .json, or .zip multi-file bundles (up to 25 MB).
               </p>
             </div>
 
@@ -303,15 +370,15 @@ export function DataSourcesPage() {
             >
               <Upload className="mb-2 h-5 w-5 text-primary" aria-hidden="true" />
               <span className="text-body font-medium text-text">
-                Drop a CSV or Excel file here, or click to browse
+                Drop a CSV or Excel file here (or .zip multi-file bundle), or click to browse
               </span>
               <span className="mt-1 text-caption text-text-muted">
-                Client-side validation ready; import endpoint activates in Phase 2
+                ZIP bundles are securely extracted, profiled, and connected automatically
               </span>
               <input
                 id="file-upload-input"
                 type="file"
-                accept=".csv,.xlsx,.xls"
+                accept=".csv,.xlsx,.xls,.json,.zip"
                 onChange={handleFileChange}
                 className="sr-only"
               />
@@ -324,9 +391,13 @@ export function DataSourcesPage() {
             ) : null}
 
             {selectedFile ? (
-              <div className="flex items-center justify-between rounded-md border border-border bg-surface-2/50 px-4 py-3 text-small">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-border bg-surface-2/50 px-4 py-3 text-small">
                 <div className="flex items-center gap-2.5">
-                  <FileSpreadsheet className="h-4 w-4 text-primary" aria-hidden="true" />
+                  {selectedFile.name.toLowerCase().endsWith(".zip") ? (
+                    <FileArchive className="h-4 w-4 text-primary" aria-hidden="true" />
+                  ) : (
+                    <FileSpreadsheet className="h-4 w-4 text-primary" aria-hidden="true" />
+                  )}
                   <div>
                     <div className="font-medium text-text">{selectedFile.name}</div>
                     <div className="text-caption tabular-nums text-text-muted">
@@ -334,7 +405,122 @@ export function DataSourcesPage() {
                     </div>
                   </div>
                 </div>
-                <Badge variant="info">Ready for import API</Badge>
+                {selectedFile.name.toLowerCase().endsWith(".zip") ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={zipUploading}
+                    onClick={() => void handleZipImport()}
+                  >
+                    {zipUploading ? "Extracting & Profiling..." : "Extract & Analyze ZIP"}
+                  </Button>
+                ) : (
+                  <Badge variant="info">Ready for import API</Badge>
+                )}
+              </div>
+            ) : null}
+
+            {zipResult ? (
+              <div className="space-y-4 rounded-lg border border-border bg-surface-2/30 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="text-body font-semibold text-text">
+                      Extracted Tables ({zipResult.files_processed.length})
+                    </h3>
+                    <p className="text-caption text-text-muted">
+                      Unified source ID: <span className="font-mono">{zipResult.source_id}</span>
+                    </p>
+                  </div>
+                  <Badge variant="success">{zipResult.dataset.row_count} total rows</Badge>
+                </div>
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {zipResult.files_processed.map((f) => (
+                    <div
+                      key={f.table_name}
+                      className="rounded-md border border-border bg-surface px-3 py-2 text-caption"
+                    >
+                      <div className="font-medium text-text">{f.table_name}</div>
+                      <div className="text-text-muted">
+                        {f.filename} · {f.row_count} rows · {f.column_count} cols
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {zipResult.skipped_files.length > 0 ? (
+                  <div className="rounded-md border border-warning/30 bg-warning-soft/40 p-3 text-caption">
+                    <div className="font-medium text-text">
+                      Skipped {zipResult.skipped_files.length} file(s):
+                    </div>
+                    <ul className="mt-1 list-disc pl-4 text-text-muted">
+                      {zipResult.skipped_files.map((s) => (
+                        <li key={s.filename}>
+                          {s.filename}: {s.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                <div className="space-y-2 border-t border-border pt-3">
+                  <div className="flex items-center gap-2">
+                    <GitBranch className="h-4 w-4 text-primary" aria-hidden="true" />
+                    <h4 className="text-small font-semibold text-text">
+                      Detected Relationships ({reviewedRels.length})
+                    </h4>
+                  </div>
+                  {reviewedRels.length === 0 ? (
+                    <p className="text-caption text-text-muted">
+                      No relationships detected automatically between tables.
+                    </p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {reviewedRels.map((rel, idx) => (
+                        <li
+                          key={`${rel.from_table}.${rel.from_column}-${rel.to_table}.${rel.to_column}`}
+                          className="flex items-center justify-between gap-3 rounded-md border border-border bg-surface px-3 py-2 text-caption"
+                        >
+                          <label className="flex cursor-pointer items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={rel.confirmed !== false}
+                              onChange={() => handleToggleRel(idx)}
+                            />
+                            <span className="font-mono text-text">
+                              {rel.from_table}.{rel.from_column} → {rel.to_table}.{rel.to_column}
+                            </span>
+                          </label>
+                          <Badge variant="neutral">
+                            {Math.round(rel.confidence * 100)}% overlap
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={savingRels}
+                      onClick={() => void handleSaveRelationships()}
+                    >
+                      {savingRels ? "Saving..." : "Confirm Relationships"}
+                    </Button>
+                    {relsSaved ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => navigate("/ask")}
+                      >
+                        Start Asking
+                        <ArrowRight className="ml-1 h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
               </div>
             ) : null}
           </div>

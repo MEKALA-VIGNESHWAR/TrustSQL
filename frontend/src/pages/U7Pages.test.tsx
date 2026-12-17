@@ -58,6 +58,24 @@ describe("U7 DataSourcesPage & DataExplorerPage", () => {
     const goodFile = new File(["a,b\n1,2\n"], "sales.csv", { type: "text/csv" });
     fireEvent.change(fileInput, { target: { files: [goodFile] } });
     expect(screen.getByText("sales.csv")).toBeInTheDocument();
+
+    // ZIP bundle upload + relationship confirmation in mock mode
+    vi.stubEnv("VITE_USE_MOCKS", "true");
+    const zipFile = new File(["PK\x03\x04"], "shop_bundle.zip", {
+      type: "application/zip",
+    });
+    fireEvent.change(fileInput, { target: { files: [zipFile] } });
+    expect(screen.getByText("shop_bundle.zip")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Extract & Analyze ZIP/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText("Extracted Tables (2)")).toBeInTheDocument();
+    });
+    expect(screen.getByText(/orders\.cust_id → customers\.cust_id/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Confirm Relationships/i }));
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: /Start Asking/i })).toBeInTheDocument();
+    });
   });
 
   it("renders mock schema in DataExplorerPage, filters tables, and edits descriptions", async () => {

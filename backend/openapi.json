@@ -3012,6 +3012,157 @@
           }
         }
       }
+    },
+    "/api/workspaces/{workspace_id}/datasets/upload-zip": {
+      "post": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Upload Zip Dataset",
+        "description": "Upload a .zip bundle, securely extract, profile all files, and detect relationships.",
+        "operationId": "upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post",
+        "parameters": [
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "$ref": "#/components/schemas/Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ZipUploadResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/relationships": {
+      "put": {
+        "tags": [
+          "datasets"
+        ],
+        "summary": "Review Zip Relationships",
+        "description": "Confirm, edit, or reject detected relationships for an uploaded dataset.",
+        "operationId": "review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put",
+        "parameters": [
+          {
+            "name": "dataset_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Dataset Id"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ZipRelationshipReviewRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RelationshipProfile"
+                  },
+                  "title": "Response Review Zip Relationships Api Workspaces  Workspace Id  Datasets  Dataset Id  Relationships Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -3430,6 +3581,20 @@
         ],
         "title": "Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post"
       },
+      "Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "contentMediaType": "application/octet-stream",
+            "title": "File"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file"
+        ],
+        "title": "Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"
+      },
       "CancelResponse": {
         "properties": {
           "query_log_id": {
@@ -3808,7 +3973,9 @@
             "type": "string",
             "enum": [
               "csv",
-              "xlsx"
+              "xlsx",
+              "json",
+              "zip"
             ],
             "title": "File Type"
           },
@@ -4706,6 +4873,58 @@
         "title": "RelationshipProfile",
         "description": "Foreign key or inferred join relationship between two tables."
       },
+      "ReviewedRelationship": {
+        "properties": {
+          "from_table": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "From Table"
+          },
+          "from_column": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "From Column"
+          },
+          "to_table": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "To Table"
+          },
+          "to_column": {
+            "type": "string",
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "To Column"
+          },
+          "cardinality": {
+            "type": "string",
+            "enum": [
+              "one_to_many",
+              "many_to_one",
+              "one_to_one"
+            ],
+            "title": "Cardinality",
+            "default": "many_to_one"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "from_table",
+          "from_column",
+          "to_table",
+          "to_column"
+        ],
+        "title": "ReviewedRelationship",
+        "description": "User-reviewed relationship between two tables in an uploaded ZIP dataset."
+      },
       "SchemaDiscoveryResponse": {
         "properties": {
           "source_id": {
@@ -5481,6 +5700,133 @@
         ],
         "title": "WorkspaceUpdateRequest",
         "description": "Payload for PATCH /api/workspaces/{workspace_id}."
+      },
+      "ZipFileSummary": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "table_name": {
+            "type": "string",
+            "title": "Table Name"
+          },
+          "file_type": {
+            "type": "string",
+            "enum": [
+              "csv",
+              "xlsx",
+              "json"
+            ],
+            "title": "File Type"
+          },
+          "row_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Row Count"
+          },
+          "column_count": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Column Count"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "table_name",
+          "file_type",
+          "row_count",
+          "column_count"
+        ],
+        "title": "ZipFileSummary",
+        "description": "Per-file extraction and staging summary inside a ZIP dataset bundle."
+      },
+      "ZipRelationshipReviewRequest": {
+        "properties": {
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewedRelationship"
+            },
+            "type": "array",
+            "title": "Relationships"
+          }
+        },
+        "type": "object",
+        "title": "ZipRelationshipReviewRequest",
+        "description": "Confirm, edit, or reject detected relationships for a ZIP dataset."
+      },
+      "ZipSkippedFile": {
+        "properties": {
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "filename",
+          "reason"
+        ],
+        "title": "ZipSkippedFile",
+        "description": "Unsupported or malformed file skipped during ZIP extraction."
+      },
+      "ZipUploadResponse": {
+        "properties": {
+          "dataset": {
+            "$ref": "#/components/schemas/DatasetResponse"
+          },
+          "source_id": {
+            "type": "string",
+            "title": "Source Id"
+          },
+          "files_processed": {
+            "items": {
+              "$ref": "#/components/schemas/ZipFileSummary"
+            },
+            "type": "array",
+            "title": "Files Processed"
+          },
+          "skipped_files": {
+            "items": {
+              "$ref": "#/components/schemas/ZipSkippedFile"
+            },
+            "type": "array",
+            "title": "Skipped Files"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/TableProfile"
+            },
+            "type": "array",
+            "title": "Tables"
+          },
+          "relationships": {
+            "items": {
+              "$ref": "#/components/schemas/RelationshipProfile"
+            },
+            "type": "array",
+            "title": "Relationships"
+          }
+        },
+        "type": "object",
+        "required": [
+          "dataset",
+          "source_id"
+        ],
+        "title": "ZipUploadResponse",
+        "description": "Unified multi-file ZIP upload, profiling, and relationship-detection result."
       }
     }
   }
