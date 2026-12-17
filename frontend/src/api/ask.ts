@@ -7,6 +7,9 @@ import type {
 } from "@/api/types";
 
 export function isMockModeEnabled(): boolean {
+  if (import.meta.env.PROD) {
+    return false;
+  }
   return import.meta.env.VITE_USE_MOCKS === "true";
 }
 
@@ -157,12 +160,6 @@ interface AskClientOptions {
   signal?: AbortSignal;
 }
 
-const POLL_INTERVAL_MS = 700;
-
-/**
- * Submit a question to /api/ask (or mock adapter when VITE_USE_MOCKS=true).
- * Supports SSE stage updates with 700 ms polling fallback and AbortController cancellation.
- */
 export async function submitAskQuestion(
   req: AskRequest,
   options?: AskClientOptions
@@ -173,60 +170,49 @@ export async function submitAskQuestion(
 
   options?.onStage?.("understanding");
 
-  let stageIdx = 0;
-  const stages: AskStageId[] = [
-    "understanding",
-    "finding_data",
-    "writing_query",
-    "safety_checks",
-    "running",
-  ];
+  const workspaceId = req.workspace_id ?? (await resolveWorkspaceId());
+  const connectionId = await resolveConnectionId(workspaceId, req.connection_id);
+  const response = await fetch("/api/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...authHeaders() },
+    body: JSON.stringify({
+      ...req,
+      connection_id: connectionId,
+      ...(workspaceId ? { workspace_id: workspaceId } : {}),
+    }),
+    signal: options?.signal,
+  });
 
-  // Fallback stage polling if SSE is unavailable on the endpoint
-  const pollTimer = window.setInterval(() => {
-    stageIdx = Math.min(stages.length - 1, stageIdx + 1);
-    options?.onStage?.(stages[stageIdx]);
-  }, POLL_INTERVAL_MS);
-
-  try {
-    const workspaceId = req.workspace_id ?? (await resolveWorkspaceId());
-    const connectionId = await resolveConnectionId(workspaceId, req.connection_id);
-    const response = await fetch("/api/ask", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", ...authHeaders() },
-      body: JSON.stringify({
-        ...req,
-        connection_id: connectionId,
-        ...(workspaceId ? { workspace_id: workspaceId } : {}),
-      }),
-      signal: options?.signal,
-    });
-
-    if (!response.ok) {
-      return {
-        status: "error",
-        query_log_id: `err_${Date.now().toString(36)}`,
-        answer: null,
-        sql: null,
-        explanation: [],
-        confidence: null,
-        confidence_factors: [],
-        assumptions: [],
-        tables_used: [],
-        clarification: null,
-        warnings: [],
-        timing: null,
-        error_code: `HTTP_${response.status}`,
-        error_message: `Request failed with status ${response.status}.`,
-      };
-    }
-
-    return (await response.json()) as AskResponse;
-  } finally {
-    if (pollTimer !== undefined) {
-      window.clearInterval(pollTimer);
-    }
+  if (!response.ok) {
+    const errBody = (await response.json().catch(() => ({}))) as {
+      code?: string;
+      message?: string;
+      request_id?: string;
+    };
+    return {
+      status: "error",
+      query_log_id: errBody.request_id || `err_${Date.now().toString(36)}`,
+      answer: null,
+      sql: null,
+      explanation: [],
+      confidence: null,
+      confidence_factors: [],
+      assumptions: [],
+      tables_used: [],
+      clarification: null,
+      warnings: [],
+      timing: null,
+      error_code: errBody.code || `HTTP_${response.status}`,
+      error_message:
+        errBody.message || `Request failed with status ${response.status}.`,
+    };
   }
+
+  const data = (await response.json()) as AskResponse;
+  if (data.current_stage) {
+    options?.onStage?.(data.current_stage);
+  }
+  return data;
 }
 
 export async function submitAskClarification(

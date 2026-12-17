@@ -12,6 +12,12 @@ const EMPTY_OVERVIEW: OverviewData = {
   pinned_kpis: [],
   needs_attention: [],
   recent_questions: [],
+  overview_summary: {
+    connected_sources: 0,
+    total_tables: 0,
+    total_records: 0,
+    uploaded_datasets: 0,
+  },
 };
 
 interface BackendHistoryItem {
@@ -48,12 +54,18 @@ export function useOverview() {
         return EMPTY_OVERVIEW;
       }
 
-      const [histRes, pinsRes] = await Promise.all([
+      const [histRes, pinsRes, sourcesRes, datasetsRes] = await Promise.all([
         fetch(
           `/api/history?workspace_id=${encodeURIComponent(workspaceId)}&page=1&page_size=5`,
           { headers: authHeaders() }
         ),
         fetch(`/api/pins?workspace_id=${encodeURIComponent(workspaceId)}`, {
+          headers: authHeaders(),
+        }),
+        fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/sources`, {
+          headers: authHeaders(),
+        }),
+        fetch(`/api/workspaces/${encodeURIComponent(workspaceId)}/datasets`, {
           headers: authHeaders(),
         }),
       ]);
@@ -64,6 +76,21 @@ export function useOverview() {
       const pins: BackendPin[] = pinsRes.ok
         ? ((await pinsRes.json()) as BackendPin[])
         : [];
+      const sourcesList: Array<{ id: string }> = sourcesRes.ok
+        ? ((await sourcesRes.json()) as Array<{ id: string }>)
+        : [];
+      const datasetsList: Array<{ row_count?: number; table_name?: string }> = datasetsRes.ok
+        ? ((await datasetsRes.json()) as Array<{ row_count?: number; table_name?: string }>)
+        : [];
+
+      const totalRecords = datasetsList.reduce(
+        (acc, d) => acc + (typeof d.row_count === "number" ? d.row_count : 0),
+        0
+      );
+      const totalTables = datasetsList.reduce((acc, d) => {
+        if (!d.table_name) return acc;
+        return acc + d.table_name.split(",").filter(Boolean).length;
+      }, 0);
 
       return {
         is_illustrative: false,
@@ -107,6 +134,12 @@ export function useOverview() {
               : null,
           created_at: h.created_at,
         })),
+        overview_summary: {
+          connected_sources: Array.isArray(sourcesList) ? sourcesList.length : 0,
+          total_tables: totalTables,
+          total_records: totalRecords,
+          uploaded_datasets: Array.isArray(datasetsList) ? datasetsList.length : 0,
+        },
       };
     },
   });

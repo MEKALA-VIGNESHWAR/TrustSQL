@@ -17,6 +17,17 @@ import {
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import {
+  isMockModeEnabled,
+  listWorkspaceSources,
+  type WorkspaceSourceSummary,
+} from "@/api/ask";
+import {
+  listSourceCatalog,
+  registerCatalogSource,
+  testWorkspaceSource,
+  type ServerSourceCatalogItem,
+} from "@/api/runtime";
+import {
   confirmZipRelationships,
   listDatasets,
   uploadSingleDataset,
@@ -71,14 +82,60 @@ export function DataSourcesPage() {
   const [zipUploading, setZipUploading] = useState(false);
   const [singleUploading, setSingleUploading] = useState(false);
   const [uploadedDatasets, setUploadedDatasets] = useState<DatasetRecord[]>([]);
+  const [workspaceSources, setWorkspaceSources] = useState<WorkspaceSourceSummary[]>([]);
+  const [catalogSources, setCatalogSources] = useState<ServerSourceCatalogItem[]>([]);
+  const [testingSourceId, setTestingSourceId] = useState<string | null>(null);
+  const [registeringCatalogId, setRegisteringCatalogId] = useState<string | null>(null);
   const [zipResult, setZipResult] = useState<ZipUploadResult | null>(null);
   const [reviewedRels, setReviewedRels] = useState<DetectedRelationship[]>([]);
   const [relsSaved, setRelsSaved] = useState(false);
   const [savingRels, setSavingRels] = useState(false);
 
+  const refreshSources = async () => {
+    const [srcs, cat] = await Promise.all([
+      listWorkspaceSources(),
+      isMockModeEnabled() ? Promise.resolve([]) : listSourceCatalog(),
+    ]);
+    setWorkspaceSources(srcs);
+    setCatalogSources(cat);
+  };
+
   useEffect(() => {
     void listDatasets().then((items) => setUploadedDatasets(items));
+    void refreshSources();
   }, []);
+
+  const handleTestSource = async (sourceId: string) => {
+    setTestingSourceId(sourceId);
+    try {
+      const res = await testWorkspaceSource(sourceId);
+      if (res.ok && res.is_readonly) {
+        setCurrentStep(2);
+        notify("Read-only connection verified.", "success");
+      } else {
+        notify(res.reason || "Connection check failed.");
+      }
+      await refreshSources();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Connection test failed.");
+    } finally {
+      setTestingSourceId(null);
+    }
+  };
+
+  const handleRegisterCatalog = async (catalogId: string) => {
+    setRegisteringCatalogId(catalogId);
+    try {
+      await registerCatalogSource(catalogId);
+      setCurrentStep(2);
+      notify(`Registered server source ${catalogId}.`, "success");
+      await refreshSources();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to register source.");
+    } finally {
+      setRegisteringCatalogId(null);
+    }
+  };
 
   const handleDbSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -255,27 +312,82 @@ export function DataSourcesPage() {
       </ol>
 
       {/* Active connection strip */}
-      <div className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3.5">
-        <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary-soft text-primary">
-            <Database className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-          </div>
-          <div>
-            <div className="text-body font-medium text-text">
-              demo_shop <span className="text-text-muted">(PostgreSQL)</span>
+      <div className="mb-6 space-y-3">
+        {workspaceSources.length > 0 ? (
+          workspaceSources.map((src) => (
+            <div
+              key={src.id}
+              className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3.5"
+            >
+              <div className="flex items-center gap-3">
+                <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary-soft text-primary">
+                  <Database className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+                </div>
+                <div>
+                  <div className="text-body font-medium text-text">
+                    {src.name}{" "}
+                    <span className="text-text-muted">({src.dialect})</span>
+                  </div>
+                  <div className="text-caption text-text-muted">
+                    Status: {src.status} · Read-only role enforced
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge variant={src.status === "verified" ? "success" : "neutral"}>
+                  {src.status === "verified" ? "Confirmed (read-only)" : src.status}
+                </Badge>
+                {!isMockModeEnabled() ? (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={testingSourceId === src.id}
+                    onClick={() => void handleTestSource(src.id)}
+                  >
+                    {testingSourceId === src.id ? "Testing..." : "Test Connection"}
+                  </Button>
+                ) : null}
+                <Button variant="outline" size="sm" onClick={() => navigate("/explorer")}>
+                  <span>Inspect Schema</span>
+                  <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </div>
             </div>
-            <div className="text-caption text-text-muted">
-              Configured via backend environment variables · Read-only role enforced
+          ))
+        ) : (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-surface px-4 py-3.5">
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 items-center justify-center rounded-md bg-primary-soft text-primary">
+                <Database className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              </div>
+              <div>
+                <div className="text-body font-medium text-text">
+                  No data sources connected yet
+                </div>
+                <div className="text-caption text-text-muted">
+                  Upload a CSV/Excel/ZIP dataset below or register a server-configured source.
+                </div>
+              </div>
             </div>
+            {catalogSources.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                {catalogSources.map((cat) => (
+                  <Button
+                    key={cat.catalog_id}
+                    variant="outline"
+                    size="sm"
+                    disabled={registeringCatalogId === cat.catalog_id}
+                    onClick={() => void handleRegisterCatalog(cat.catalog_id)}
+                  >
+                    {registeringCatalogId === cat.catalog_id
+                      ? `Connecting ${cat.name}...`
+                      : `Connect ${cat.name} (${cat.dialect})`}
+                  </Button>
+                ))}
+              </div>
+            ) : null}
           </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <Badge variant="success">Confirmed (read-only)</Badge>
-          <Button variant="outline" size="sm" onClick={() => navigate("/explorer")}>
-            <span>Inspect Schema</span>
-            <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </Button>
-        </div>
+        )}
       </div>
 
       <Tabs<SourceTab>

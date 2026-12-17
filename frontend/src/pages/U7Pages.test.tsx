@@ -100,7 +100,7 @@ describe("U7 DataSourcesPage & DataExplorerPage", () => {
     const descInput = screen.getByLabelText("Table description");
     fireEvent.change(descInput, { target: { value: "Active retail SKUs" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(screen.getByText("Active retail SKUs")).toBeInTheDocument();
+    expect(await screen.findByText("Active retail SKUs")).toBeInTheDocument();
   });
 
   it("renders DatasetDetailsPage analytics, correlation heatmap, and preview from backend API", async () => {

@@ -13,14 +13,15 @@ interface BackendSemanticVersionResponse {
   version: number;
   status: string;
   created_at: string;
-  definition: {
+  layer?: {
     metrics?: Array<{
       id: string;
       name: string;
       description?: string;
       synonyms?: string[];
       sql_expression: string;
-      filters?: string[];
+      table_name?: string;
+      filters?: string | string[];
       status?: string;
     }>;
     dimensions?: Array<{
@@ -32,19 +33,22 @@ interface BackendSemanticVersionResponse {
       status?: string;
     }>;
     relationships?: Array<{
-      id: string;
+      id?: string;
       from_table: string;
       from_column: string;
       to_table: string;
       to_column: string;
+      origin?: string;
       cardinality?: string;
       status?: string;
     }>;
     glossary?: Array<{
-      id: string;
+      id?: string;
       term: string;
       definition: string;
+      maps_to?: string;
       default_sql?: string;
+      synonyms?: string[];
       status?: string;
     }>;
   };
@@ -68,10 +72,15 @@ function mapCardinality(raw?: string): "one-to-many" | "many-to-one" | "one-to-o
   return "many-to-one";
 }
 
+function formatFilters(raw?: string | string[]): string {
+  if (Array.isArray(raw)) return raw.join(" AND ");
+  return raw ?? "";
+}
+
 function mapSemanticResponse(
   raw: BackendSemanticVersionResponse
 ): SemanticLayerResponse {
-  const def = raw.definition ?? {};
+  const def = raw.layer ?? {};
   const verStr = `v${raw.version}`;
   return {
     connection_id: raw.source_id,
@@ -82,7 +91,7 @@ function mapSemanticResponse(
       description: m.description ?? "",
       synonyms: m.synonyms ?? [],
       sql_expression: m.sql_expression,
-      filters: (m.filters ?? []).join(" AND "),
+      filters: formatFilters(m.filters),
       status: mapApproval(m.status),
       version: verStr,
       versions: [
@@ -91,7 +100,7 @@ function mapSemanticResponse(
           updated_at: raw.created_at,
           updated_by: raw.status,
           sql_expression: m.sql_expression,
-          filters: (m.filters ?? []).join(" AND "),
+          filters: formatFilters(m.filters),
           description: m.description ?? "",
         },
       ],
@@ -107,19 +116,19 @@ function mapSemanticResponse(
       synonyms: d.synonyms ?? [],
       status: mapApproval(d.status),
     })),
-    relationships: (def.relationships ?? []).map((r) => ({
-      id: r.id,
+    relationships: (def.relationships ?? []).map((r, idx) => ({
+      id: r.id ?? `${r.from_table}.${r.from_column}->${r.to_table}.${r.to_column}#${idx}`,
       left_table: r.from_table,
       right_table: r.to_table,
       on_clause: `${r.from_table}.${r.from_column} = ${r.to_table}.${r.to_column}`,
       cardinality: mapCardinality(r.cardinality),
       status: mapApproval(r.status),
     })),
-    glossary: (def.glossary ?? []).map((g) => ({
-      id: g.id,
+    glossary: (def.glossary ?? []).map((g, idx) => ({
+      id: g.id ?? `glossary_${idx}`,
       term: g.term,
       definition: g.definition,
-      sql_rule: g.default_sql ?? "",
+      sql_rule: g.default_sql ?? g.maps_to ?? "",
       status: mapApproval(g.status),
     })),
   };
@@ -209,6 +218,80 @@ export async function bootstrapSemanticDraft(
   );
   if (!res.ok) {
     return null;
+  }
+  const raw = (await res.json()) as BackendSemanticVersionResponse;
+  return mapSemanticResponse(raw);
+}
+
+export async function saveSemanticLayer(
+  connectionId: string,
+  layer: SemanticLayerResponse
+): Promise<SemanticLayerResponse> {
+  if (isMockModeEnabled()) {
+    return layer;
+  }
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace resolved for saving semantic layer.");
+  }
+  const sourceId = await resolveConnectionId(workspaceId, connectionId);
+  const payload = {
+    metrics: layer.metrics.map((m) => ({
+      id: m.id,
+      name: m.name,
+      description: m.description,
+      sql_expression: m.sql_expression,
+      table_name: "",
+      filters: m.filters,
+      synonyms: m.synonyms,
+      status: m.status === "approved" ? "confirmed" : "needs_review",
+    })),
+    dimensions: layer.dimensions.map((d) => {
+      const [tbl = "", col = d.column] = d.column.includes(".")
+        ? d.column.split(".", 2)
+        : [d.join_path, d.column];
+      return {
+        id: d.id,
+        name: d.name,
+        table_name: tbl,
+        column_name: col,
+        synonyms: d.synonyms,
+        status: d.status === "approved" ? "confirmed" : "needs_review",
+      };
+    }),
+    relationships: layer.relationships.map((r) => {
+      const [leftSide = "", rightSide = ""] = r.on_clause.split("=").map((s) => s.trim());
+      const [fromTable = r.left_table, fromCol = "id"] = leftSide.split(".");
+      const [toTable = r.right_table, toCol = "id"] = rightSide.split(".");
+      return {
+        from_table: fromTable,
+        from_column: fromCol,
+        to_table: toTable,
+        to_column: toCol,
+        origin: "manual",
+        status: r.status === "approved" ? "confirmed" : "needs_review",
+      };
+    }),
+    glossary: layer.glossary.map((g) => ({
+      term: g.term,
+      definition: g.definition,
+      maps_to: g.sql_rule,
+      synonyms: [],
+      status: g.status === "approved" ? "confirmed" : "needs_review",
+    })),
+  };
+
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}/semantic`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify(payload),
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Failed to save semantic layer (${res.status}).`);
   }
   const raw = (await res.json()) as BackendSemanticVersionResponse;
   return mapSemanticResponse(raw);

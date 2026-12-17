@@ -105,6 +105,15 @@ def test_profile_get_privacy_and_change_detection(tmp_path: Path) -> None:
         assert priv.json()["send_sample_values"] is False
         assert priv.json()["tables"][0]["columns"][1]["sample_values"] == []
 
+        # Update table description and verify persistence
+        desc_resp = client.patch(
+            f"/api/workspaces/{ws_a}/sources/{src_id}/schema/tables/items",
+            json={"description": "Catalog of purchasable items"},
+            headers=headers_a,
+        )
+        assert desc_resp.status_code == 200
+        assert desc_resp.json()["tables"][0]["description"] == "Catalog of purchasable items"
+
         # Mutate schema and re-profile
         with sqlite3.connect(target_db) as conn:
             conn.execute("ALTER TABLE items ADD COLUMN price REAL")

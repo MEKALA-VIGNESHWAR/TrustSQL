@@ -5,6 +5,28 @@
     "version": "0.1.0"
   },
   "paths": {
+    "/api/runtime": {
+      "get": {
+        "tags": [
+          "health"
+        ],
+        "summary": "Get Runtime Settings",
+        "description": "Return non-secret runtime execution limits and feature flags.",
+        "operationId": "get_runtime_settings_api_runtime_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/health": {
       "get": {
         "tags": [
@@ -2186,6 +2208,93 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/SchemaPrivacyUpdateRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SchemaDiscoveryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/workspaces/{workspace_id}/sources/{source_id}/schema/tables/{table_name}": {
+      "patch": {
+        "tags": [
+          "schema"
+        ],
+        "summary": "Update Table Description",
+        "description": "Persist a user-edited description for a profiled table.",
+        "operationId": "update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch",
+        "parameters": [
+          {
+            "name": "source_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Source Id"
+            }
+          },
+          {
+            "name": "table_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Table Name"
+            }
+          },
+          {
+            "name": "workspace_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Id"
+            }
+          },
+          {
+            "name": "authorization",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TableDescriptionUpdateRequest"
               }
             }
           }
@@ -5599,6 +5708,80 @@
         "title": "ReviewedRelationship",
         "description": "User-reviewed relationship between two tables in an uploaded ZIP dataset."
       },
+      "RuntimeSettingsResponse": {
+        "properties": {
+          "app_env": {
+            "type": "string",
+            "title": "App Env"
+          },
+          "auth_enabled": {
+            "type": "boolean",
+            "title": "Auth Enabled"
+          },
+          "llm_provider": {
+            "type": "string",
+            "title": "Llm Provider"
+          },
+          "llm_model": {
+            "type": "string",
+            "title": "Llm Model"
+          },
+          "llm_model_fast": {
+            "type": "string",
+            "title": "Llm Model Fast"
+          },
+          "num_candidates": {
+            "type": "integer",
+            "title": "Num Candidates"
+          },
+          "query_timeout_s": {
+            "type": "integer",
+            "title": "Query Timeout S"
+          },
+          "row_limit": {
+            "type": "integer",
+            "title": "Row Limit"
+          },
+          "confidence_abstain": {
+            "type": "number",
+            "title": "Confidence Abstain"
+          },
+          "send_sample_values": {
+            "type": "boolean",
+            "title": "Send Sample Values"
+          },
+          "insights_enabled": {
+            "type": "boolean",
+            "title": "Insights Enabled"
+          },
+          "daily_question_quota": {
+            "type": "integer",
+            "title": "Daily Question Quota"
+          },
+          "daily_llm_budget_usd": {
+            "type": "number",
+            "title": "Daily Llm Budget Usd"
+          }
+        },
+        "type": "object",
+        "required": [
+          "app_env",
+          "auth_enabled",
+          "llm_provider",
+          "llm_model",
+          "llm_model_fast",
+          "num_candidates",
+          "query_timeout_s",
+          "row_limit",
+          "confidence_abstain",
+          "send_sample_values",
+          "insights_enabled",
+          "daily_question_quota",
+          "daily_llm_budget_usd"
+        ],
+        "title": "RuntimeSettingsResponse",
+        "description": "Non-secret runtime guardrails and configuration for the UI."
+      },
       "SchemaDiscoveryResponse": {
         "properties": {
           "source_id": {
@@ -6061,6 +6244,21 @@
         "title": "SuggestedQuestionsResponse",
         "description": "Dataset-specific suggested questions (additive Track D response)."
       },
+      "TableDescriptionUpdateRequest": {
+        "properties": {
+          "description": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Description"
+          }
+        },
+        "type": "object",
+        "required": [
+          "description"
+        ],
+        "title": "TableDescriptionUpdateRequest",
+        "description": "Persist a user-edited description for a profiled table."
+      },
       "TableProfile": {
         "properties": {
           "name": {
@@ -6092,6 +6290,11 @@
             ],
             "title": "Table Role",
             "default": "dimension"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
           }
         },
         "type": "object",

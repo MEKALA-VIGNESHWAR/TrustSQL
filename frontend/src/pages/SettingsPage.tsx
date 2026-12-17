@@ -1,4 +1,5 @@
 import { Monitor, Moon, Shield, Sun } from "lucide-react";
+import { useRuntimeSettings, useWorkspaceUsage } from "@/api/runtime";
 import { PageContainer, PageHeading } from "@/components/PageContainer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -17,6 +18,10 @@ export function SettingsPage({
   onSelectThemeMode,
   onToggleTheme,
 }: SettingsPageProps) {
+  const runtime = useRuntimeSettings();
+  const usage = useWorkspaceUsage();
+  const cfg = runtime.data;
+
   return (
     <PageContainer>
       <PageHeading
@@ -87,7 +92,9 @@ export function SettingsPage({
                 <Shield className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Candidates per query</span>
               </dt>
-              <dd className="font-mono text-caption tabular-nums text-text">3</dd>
+              <dd className="font-mono text-caption tabular-nums text-text">
+                {cfg ? cfg.num_candidates : "3"}
+              </dd>
             </div>
             <div className="flex items-center justify-between">
               <dt className="flex items-center gap-1.5 text-text-muted">
@@ -95,7 +102,7 @@ export function SettingsPage({
                 <span>Statement timeout / Row cap</span>
               </dt>
               <dd className="font-mono text-caption tabular-nums text-text">
-                10s / 1,000 rows
+                {cfg ? `${cfg.query_timeout_s}s / ${cfg.row_limit.toLocaleString()} rows` : "10s / 1,000 rows"}
               </dd>
             </div>
             <div className="flex items-center justify-between">
@@ -104,9 +111,32 @@ export function SettingsPage({
                 <span>Abstain threshold</span>
               </dt>
               <dd className="font-mono text-caption tabular-nums text-text">
-                0.35
+                {cfg ? cfg.confidence_abstain : "0.35"}
               </dd>
             </div>
+            {cfg ? (
+              <div className="flex items-center justify-between">
+                <dt className="flex items-center gap-1.5 text-text-muted">
+                  <Shield className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>LLM provider / model</span>
+                </dt>
+                <dd className="font-mono text-caption text-text">
+                  {cfg.llm_provider} · {cfg.llm_model}
+                </dd>
+              </div>
+            ) : null}
+            {usage.data ? (
+              <div className="flex items-center justify-between">
+                <dt className="flex items-center gap-1.5 text-text-muted">
+                  <Shield className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+                  <span>Daily usage</span>
+                </dt>
+                <dd className="font-mono text-caption tabular-nums text-text">
+                  {usage.data.questions_used}/{usage.data.questions_quota} questions · $
+                  {usage.data.llm_cost_usd.toFixed(4)}/${usage.data.llm_budget_usd.toFixed(2)}
+                </dd>
+              </div>
+            ) : null}
           </dl>
         </div>
       </div>

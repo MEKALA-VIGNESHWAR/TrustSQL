@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Runtime Settings
+         * @description Return non-secret runtime execution limits and feature flags.
+         */
+        get: operations["get_runtime_settings_api_runtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -642,6 +662,26 @@ export interface paths {
          * @description Toggle sample value inclusion; strips stored samples immediately when disabled.
          */
         patch: operations["update_schema_privacy_api_workspaces__workspace_id__sources__source_id__schema_privacy_patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/sources/{source_id}/schema/tables/{table_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Table Description
+         * @description Persist a user-edited description for a profiled table.
+         */
+        patch: operations["update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch"];
         trace?: never;
     };
     "/api/workspaces/{workspace_id}/sources/{source_id}/semantic": {
@@ -1865,6 +1905,38 @@ export interface components {
             confirmed: boolean;
         };
         /**
+         * RuntimeSettingsResponse
+         * @description Non-secret runtime guardrails and configuration for the UI.
+         */
+        RuntimeSettingsResponse: {
+            /** App Env */
+            app_env: string;
+            /** Auth Enabled */
+            auth_enabled: boolean;
+            /** Llm Provider */
+            llm_provider: string;
+            /** Llm Model */
+            llm_model: string;
+            /** Llm Model Fast */
+            llm_model_fast: string;
+            /** Num Candidates */
+            num_candidates: number;
+            /** Query Timeout S */
+            query_timeout_s: number;
+            /** Row Limit */
+            row_limit: number;
+            /** Confidence Abstain */
+            confidence_abstain: number;
+            /** Send Sample Values */
+            send_sample_values: boolean;
+            /** Insights Enabled */
+            insights_enabled: boolean;
+            /** Daily Question Quota */
+            daily_question_quota: number;
+            /** Daily Llm Budget Usd */
+            daily_llm_budget_usd: number;
+        };
+        /**
          * SchemaDiscoveryResponse
          * @description Full schema discovery and profiling payload for a data source.
          */
@@ -2091,6 +2163,14 @@ export interface components {
             questions?: string[];
         };
         /**
+         * TableDescriptionUpdateRequest
+         * @description Persist a user-edited description for a profiled table.
+         */
+        TableDescriptionUpdateRequest: {
+            /** Description */
+            description: string;
+        };
+        /**
          * TableProfile
          * @description Discovered table metadata with row count and column profiles.
          */
@@ -2112,6 +2192,11 @@ export interface components {
              * @enum {string}
              */
             table_role: "fact" | "dimension";
+            /**
+             * Description
+             * @default
+             */
+            description: string;
         };
         /**
          * TokenResponse
@@ -2317,6 +2402,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_runtime_settings_api_runtime_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsResponse"];
+                };
+            };
+        };
+    };
     get_health_api_health_get: {
         parameters: {
             query?: never;
@@ -3502,6 +3607,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SchemaPrivacyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaDiscoveryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                table_name: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableDescriptionUpdateRequest"];
             };
         };
         responses: {

@@ -21,6 +21,7 @@ interface BackendTable {
   name: string;
   schema_name?: string;
   row_count?: number;
+  description?: string;
   columns: BackendColumn[];
 }
 
@@ -71,7 +72,8 @@ export function useSchema(connectionId: string) {
           name: t.name,
           friendly_name: t.name.replace(/_/g, " ").replace(/\b\w/g, (ch) => ch.toUpperCase()),
           row_estimate: t.row_count ?? 0,
-          description: t.schema_name ? `Schema: ${t.schema_name}` : "",
+          description:
+            t.description || (t.schema_name ? `Schema: ${t.schema_name}` : ""),
           columns: (t.columns ?? []).map((c) => ({
             name: c.name,
             type: c.data_type,
@@ -85,4 +87,49 @@ export function useSchema(connectionId: string) {
       };
     },
   });
+}
+
+export async function updateTableDescription(
+  connectionId: string,
+  tableName: string,
+  description: string
+): Promise<void> {
+  if (isMockModeEnabled()) return;
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) throw new Error("No active workspace found.");
+  const sourceId = await resolveConnectionId(workspaceId, connectionId);
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}/schema/tables/${encodeURIComponent(tableName)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ description }),
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Failed to save description (${res.status}).`);
+  }
+}
+
+export async function updateSchemaPrivacy(
+  connectionId: string,
+  sendSampleValues: boolean
+): Promise<void> {
+  if (isMockModeEnabled()) return;
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) throw new Error("No active workspace found.");
+  const sourceId = await resolveConnectionId(workspaceId, connectionId);
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/sources/${encodeURIComponent(sourceId)}/schema/privacy`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ send_sample_values: sendSampleValues }),
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Failed to update privacy setting (${res.status}).`);
+  }
 }

@@ -24,6 +24,20 @@ def test_health_endpoint_returns_ok() -> None:
     assert len(body["version"]) > 0
 
 
+def test_runtime_endpoint_returns_guardrails_without_secrets() -> None:
+    """GET /api/runtime returns execution guardrails without exposing secrets."""
+    response = client.get("/api/runtime")
+    assert response.status_code == 200
+    body = response.json()
+    assert "num_candidates" in body
+    assert "query_timeout_s" in body
+    assert "row_limit" in body
+    assert "confidence_abstain" in body
+    assert "llm_api_key" not in body
+    assert "jwt_secret" not in body
+    assert "encryption_key" not in body
+
+
 def test_ready_endpoint_succeeds_with_sqlite_and_temp_dir(tmp_path: Path) -> None:
     """GET /api/ready returns 200 when app_db and vector_store are reachable."""
     test_settings = Settings(

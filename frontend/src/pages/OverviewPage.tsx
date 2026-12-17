@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -7,7 +8,13 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import {
+  isMockModeEnabled,
+  listWorkspaceSources,
+  type WorkspaceSourceSummary,
+} from "@/api/ask";
 import { useOverview } from "@/api/overview";
+import { useRuntimeSettings } from "@/api/runtime";
 import type { PinnedKpiCard } from "@/api/types";
 import { TrustChip } from "@/components/ask/TrustChip";
 import { EmptyState } from "@/components/EmptyState";
@@ -34,6 +41,17 @@ export function OverviewPage() {
   const navigate = useNavigate();
   const health = useHealth();
   const overview = useOverview();
+  const runtime = useRuntimeSettings();
+  const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
+
+  useEffect(() => {
+    if (isMockModeEnabled()) return;
+    void listWorkspaceSources().then(setSources);
+  }, []);
+
+  const primarySource = sources[0] ?? null;
+  const timeoutS = runtime.data?.query_timeout_s ?? 10;
+  const rowLimit = runtime.data?.row_limit ?? 1000;
 
   const data = overview.data;
   const kpis = data?.pinned_kpis ?? [];
@@ -81,10 +99,23 @@ export function OverviewPage() {
           </div>
           <div>
             <div className="text-body font-medium text-text">
-              demo_shop <span className="text-text-muted">(PostgreSQL · Read-Only)</span>
+              {primarySource
+                ? `${primarySource.name} `
+                : isMockModeEnabled()
+                  ? "demo_shop "
+                  : "No data source connected "}
+              <span className="text-text-muted">
+                (
+                {primarySource
+                  ? `${primarySource.dialect} · Read-Only`
+                  : isMockModeEnabled()
+                    ? "PostgreSQL · Read-Only"
+                    : "Connect a DB or upload CSV/ZIP"}
+                )
+              </span>
             </div>
             <p className="text-caption text-text-muted">
-              10s statement timeout · 1,000 row cap
+              {timeoutS}s statement timeout · {formatNumber(rowLimit)} row cap
               {health.data ? ` · ${health.data.service} v${health.data.version}` : ""}
             </p>
           </div>

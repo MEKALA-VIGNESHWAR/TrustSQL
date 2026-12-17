@@ -29,6 +29,7 @@ from app.db.models import (
     PinnedQuery,
     QueryLog,
     SchemaMetadata,
+    UploadedDataset,
     User,
     VerifiedExample,
     Workspace,
@@ -41,6 +42,7 @@ from app.schemas.engagement import (
     HistoryItem,
     HistoryResponse,
     InsightResponse,
+    OverviewSummaryResponse,
     PinCreateRequest,
     PinResponse,
     UsageResponse,
@@ -227,6 +229,57 @@ def verify_feedback(
         comment=fb.comment,
         verified=fb.verified,
         created_at=fb.created_at,
+    )
+
+
+@router.get(
+    "/workspaces/{workspace_id}/overview",
+    response_model=OverviewSummaryResponse,
+)
+def get_workspace_overview(
+    workspace_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> OverviewSummaryResponse:
+    """Aggregate workspace overview counts from real backend data."""
+    _require_workspace(db, workspace_id, current_user)
+
+    connected_sources = int(
+        db.scalar(select(func.count(DataSource.id)).where(DataSource.workspace_id == workspace_id))
+        or 0
+    )
+    uploaded_datasets = int(
+        db.scalar(
+            select(func.count(UploadedDataset.id)).where(UploadedDataset.workspace_id == workspace_id)
+        )
+        or 0
+    )
+
+    total_tables = 0
+    total_records = 0
+    meta_rows = db.scalars(
+        select(SchemaMetadata).where(SchemaMetadata.workspace_id == workspace_id)
+    ).all()
+    for meta in meta_rows:
+        try:
+            tables = json.loads(meta.tables_json or "[]")
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(tables, list):
+            continue
+        for table in tables:
+            if not isinstance(table, dict):
+                continue
+            total_tables += 1
+            row_count = table.get("row_count", 0)
+            if isinstance(row_count, (int, float)):
+                total_records += int(row_count)
+
+    return OverviewSummaryResponse(
+        connected_sources=connected_sources,
+        total_tables=total_tables,
+        total_records=total_records,
+        uploaded_datasets=uploaded_datasets,
     )
 
 

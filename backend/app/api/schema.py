@@ -26,6 +26,7 @@ from app.schemas.schema import (
     SchemaPrivacyUpdateRequest,
     SchemaProfileRequest,
     SuggestedQuestionsResponse,
+    TableDescriptionUpdateRequest,
     TableProfile,
 )
 
@@ -287,6 +288,50 @@ def update_schema_privacy(
             for col in tbl.columns:
                 col.sample_values = []
         meta.tables_json = json.dumps([t.model_dump() for t in tables])
+    db.commit()
+    db.refresh(meta)
+    return _to_discovery_response(meta)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/sources/{source_id}/schema/tables/{table_name}",
+    response_model=SchemaDiscoveryResponse,
+)
+def update_table_description(
+    source_id: str,
+    table_name: str,
+    payload: TableDescriptionUpdateRequest,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> SchemaDiscoveryResponse:
+    """Persist a user-edited description for a profiled table."""
+    _get_source(db, workspace.id, source_id)
+    meta = db.scalar(
+        select(SchemaMetadata).where(
+            SchemaMetadata.source_id == source_id,
+            SchemaMetadata.workspace_id == workspace.id,
+        )
+    )
+    if meta is None:
+        raise AppError(
+            code="SCHEMA_NOT_PROFILED",
+            message="Schema has not been profiled yet for this source.",
+            status_code=404,
+        )
+    tables = [TableProfile.model_validate(t) for t in json.loads(meta.tables_json)]
+    found = False
+    for tbl in tables:
+        if tbl.name == table_name:
+            tbl.description = payload.description.strip()
+            found = True
+            break
+    if not found:
+        raise AppError(
+            code="TABLE_NOT_FOUND",
+            message=f"Table '{table_name}' not found in profiled schema.",
+            status_code=404,
+        )
+    meta.tables_json = json.dumps([t.model_dump() for t in tables])
     db.commit()
     db.refresh(meta)
     return _to_discovery_response(meta)

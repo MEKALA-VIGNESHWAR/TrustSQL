@@ -45,7 +45,7 @@ describe("U8 Business Definitions (SemanticLayerPage)", () => {
     await waitFor(() => {
       expect(screen.getByText("Illustrative data")).toBeInTheDocument();
     });
-    expect(screen.getByDisplayValue("Net revenue")).toBeInTheDocument();
+    expect(await screen.findByDisplayValue("Net revenue")).toBeInTheDocument();
 
     // Live test metric
     fireEvent.click(screen.getByRole("button", { name: "Test metric" }));
@@ -59,7 +59,7 @@ describe("U8 Business Definitions (SemanticLayerPage)", () => {
 
     // Approve & Save increments version
     fireEvent.click(screen.getByRole("button", { name: /Approve & Save/i }));
-    expect(screen.getByText("Approved v4")).toBeInTheDocument();
+    expect(await screen.findByText("Approved v4")).toBeInTheDocument();
 
     // Switch tabs
     const dimTab = screen.getByRole("tab", { name: "Dimensions" });
