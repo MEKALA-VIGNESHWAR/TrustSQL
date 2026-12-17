@@ -49,8 +49,8 @@ function SidebarNavItem({
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
         railOnly ? "mx-auto h-10 w-10 justify-center" : "gap-2.5 px-2.5 py-2",
         isActive
-          ? "border-l-2 border-accent bg-[var(--accent-crimson-soft,var(--primary-soft))] text-text"
-          : "text-text-muted hover:bg-surface-2 hover:text-text"
+          ? "bg-primary-soft text-primary shadow-sm ring-1 ring-primary/20"
+          : "text-text-muted hover:bg-surface-2/80 hover:text-text"
       )}
     >
       <Icon className="h-5 w-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />

@@ -283,10 +283,10 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
               ) : null}
             </div>
 
-            <h1 className="mt-4 text-h1 font-semibold text-text">
+            <h1 className="mt-5 text-h1 font-semibold tracking-tight text-text sm:text-[32px] sm:leading-[40px]">
               Ask about your business
             </h1>
-            <p className="mt-1.5 text-lead text-text-muted">
+            <p className="mt-2 max-w-2xl text-lead text-text-muted">
               Get verified answers with plain-English explanations, charts, and
               calibrated confidence scores.
             </p>
@@ -308,7 +308,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
                       setQuestion(item);
                       textareaRef.current?.focus();
                     }}
-                    className="rounded-full border border-border bg-surface px-3.5 py-1.5 text-small font-medium text-text transition-colors duration-fast hover:border-primary/40 hover:bg-primary-soft/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    className="rounded-full border border-border/80 bg-surface px-3.5 py-1.5 text-small font-medium text-text transition-all duration-fast hover:-translate-y-0.5 hover:border-primary/50 hover:bg-primary-soft/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {item}
                   </button>
@@ -357,7 +357,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
       </PageContainer>
 
       {/* Fixed bottom composer (above MobileTabBar on <640px) */}
-      <div className="sticky bottom-14 z-10 border-t border-border bg-bg/95 px-4 py-3 backdrop-blur-sm sm:bottom-0 sm:px-6 lg:px-8">
+      <div className="sticky bottom-14 z-10 border-t border-border/70 bg-bg/90 px-4 py-3.5 backdrop-blur-md sm:bottom-0 sm:px-6 lg:px-8">
         <div className="mx-auto max-w-[820px]">
           {!hasConfirmedSource ? (
             <p
