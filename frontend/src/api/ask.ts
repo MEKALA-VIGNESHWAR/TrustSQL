@@ -41,7 +41,21 @@ export async function resolveWorkspaceId(): Promise<string | null> {
     const response = await fetch("/api/workspaces", { headers: authHeaders() });
     if (!response.ok) return null;
     const workspaces = (await response.json()) as Array<{ id?: string }>;
-    const firstId = Array.isArray(workspaces) ? workspaces[0]?.id : undefined;
+    let firstId = Array.isArray(workspaces) ? workspaces[0]?.id : undefined;
+    if (!firstId) {
+      const createRes = await fetch("/api/workspaces", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...authHeaders(),
+        },
+        body: JSON.stringify({ name: "Default Workspace" }),
+      });
+      if (createRes.ok) {
+        const created = (await createRes.json()) as { id?: string };
+        firstId = created?.id;
+      }
+    }
     if (firstId) {
       try {
         window.localStorage.setItem(WORKSPACE_CACHE_KEY, firstId);
