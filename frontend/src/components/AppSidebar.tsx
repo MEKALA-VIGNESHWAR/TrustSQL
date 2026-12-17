@@ -49,7 +49,7 @@ function SidebarNavItem({
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface",
         railOnly ? "mx-auto h-10 w-10 justify-center" : "gap-2.5 px-2.5 py-2",
         isActive
-          ? "bg-primary-soft text-primary"
+          ? "border-l-2 border-accent bg-[var(--accent-crimson-soft,var(--primary-soft))] text-text"
           : "text-text-muted hover:bg-surface-2 hover:text-text"
       )}
     >
@@ -83,7 +83,7 @@ export function AppSidebar({
       <aside
         aria-label="Primary sidebar"
         className={cn(
-          "hidden shrink-0 border-r border-border bg-surface sm:flex sm:flex-col",
+          "hidden shrink-0 border-r border-border bg-[var(--bg-sidebar,var(--surface))] sm:flex sm:flex-col",
           "w-[64px]",
           !collapsed && "lg:w-[232px]"
         )}

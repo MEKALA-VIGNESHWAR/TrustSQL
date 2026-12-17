@@ -13,39 +13,65 @@
 :root {
   color-scheme: light;
 
-  --bg: #f7f8fb;
+  /* Chrome Light + Obsidian Ink + Laser Crimson */
+  --bg-canvas: #f6f7f9;
+  --bg-sidebar: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #eceef2;
+  --bg-input: #f9fafb;
+
+  --border-subtle: #d5d9e2;
+  --border-hover: #9ca3af;
+  --text-primary: #0a0b0e;
+  --text-secondary: #4b5563;
+  --text-subtle: #6b7280;
+  --accent-silver: #181b22;
+  --accent-silver-hover: #2a2f3a;
+  --text-on-silver: #f3f4f6;
+
+  --accent-crimson: #e11d48;
+  --accent-crimson-hover: #be123c;
+  --accent-crimson-soft: rgba(225, 29, 72, 0.12);
+
+  --status-ok: #10b981;
+  --status-ok-bg: rgba(16, 185, 129, 0.12);
+  --status-warn: #f59e0b;
+  --status-warn-bg: rgba(245, 158, 11, 0.12);
+
+  /* Mapped Tailwind / UI Tokens */
+  --bg: #f6f7f9;
   --surface: #ffffff;
-  --surface-2: #f1f4f9;
-  --border: #e3e8f0;
-  --text: #0f172a;
-  --text-muted: #5b6578;
+  --surface-2: #eceef2;
+  --border: #d5d9e2;
+  --text: #0a0b0e;
+  --text-muted: #525866;
 
-  --primary: #4f46e5;
-  --primary-hover: #4338ca;
-  --primary-soft: #eef0ff;
-  --on-primary: #ffffff;
-  --accent: #0d9488;
+  --primary: #181b22;
+  --primary-hover: #2a2f3a;
+  --primary-soft: #e5e7eb;
+  --on-primary: #f3f4f6;
+  --accent: #e11d48;
 
-  --success: #15803d;
-  --success-soft: #ecfdf3;
+  --success: #047857;
+  --success-soft: #ecfdf5;
   --warning: #b45309;
-  --warning-soft: #fff7e6;
-  --danger: #b91c1c;
-  --danger-soft: #fef0f0;
-  --info: #0369a1;
-  --info-soft: #eaf6fd;
+  --warning-soft: #fffbeb;
+  --danger: #be123c;
+  --danger-soft: #fff1f2;
+  --info: #374151;
+  --info-soft: #f3f4f6;
 
-  /* Chart palette (ordered) */
-  --chart-1: #4f46e5;
-  --chart-2: #0d9488;
-  --chart-3: #f59e0b;
-  --chart-4: #e11d48;
-  --chart-5: #0284c7;
-  --chart-6: #7c3aed;
-  --chart-7: #65a30d;
-  --chart-8: #64748b;
+  /* Chart palette (Obsidian, Crimson, Emerald, Amber, Silver) */
+  --chart-1: #e11d48;
+  --chart-2: #181b22;
+  --chart-3: #10b981;
+  --chart-4: #f59e0b;
+  --chart-5: #4b5563;
+  --chart-6: #9ca3af;
+  --chart-7: #be123c;
+  --chart-8: #6b7280;
 
-  --shadow-drawer: 0 8px 24px rgb(15 23 42 / 0.12);
+  --shadow-drawer: 0 8px 24px rgb(10 11 14 / 0.14);
 
   --radius-control: 8px;
   --radius-card: 12px;
@@ -55,37 +81,66 @@
 .dark {
   color-scheme: dark;
 
-  --bg: #0b1020;
-  --surface: #121829;
-  --surface-2: #1a2238;
-  --border: #27314a;
-  --text: #e8ecf5;
-  --text-muted: #a5afc4;
+  /* Obsidian Black — Surfaces & Depth */
+  --bg-canvas: #0a0b0e;
+  --bg-sidebar: #111318;
+  --bg-surface: #161920;
+  --bg-surface-elevated: #1d212b;
+  --bg-input: #0e1015;
 
-  --primary: #8b93ff;
-  --primary-hover: #a5abff;
-  --primary-soft: #1e2347;
-  --on-primary: #0b1020;
-  --accent: #2dd4bf;
+  /* Chrome Silver — Structure, Text & Primary Actions */
+  --border-subtle: #2a2f3a;
+  --border-hover: #4b5563;
+  --text-primary: #e5e7eb;
+  --text-secondary: #9ca3af;
+  --text-subtle: #6b7280;
+  --accent-silver: #d1d5db;
+  --accent-silver-hover: #f3f4f6;
+  --text-on-silver: #0a0b0e;
 
-  --success: #4ade80;
-  --success-soft: #0f2a1c;
+  /* Laser Crimson Red — Active Markers, Trust & Alerts Only */
+  --accent-crimson: #e11d48;
+  --accent-crimson-hover: #be123c;
+  --accent-crimson-soft: rgba(225, 29, 72, 0.12);
+
+  /* Semantic Status — Keep Separate from Crimson */
+  --status-ok: #10b981;
+  --status-ok-bg: rgba(16, 185, 129, 0.12);
+  --status-warn: #f59e0b;
+  --status-warn-bg: rgba(245, 158, 11, 0.12);
+
+  /* Mapped Tailwind / UI Tokens */
+  --bg: #0a0b0e;
+  --surface: #161920;
+  --surface-2: #1d212b;
+  --border: #2a2f3a;
+  --text: #e5e7eb;
+  --text-muted: #9ca3af;
+
+  --primary: #d1d5db;
+  --primary-hover: #f3f4f6;
+  --primary-soft: #26121a;
+  --on-primary: #0a0b0e;
+  --accent: #e11d48;
+
+  --success: #34d399;
+  --success-soft: #0c261d;
   --warning: #fbbf24;
-  --warning-soft: #2d2208;
-  --danger: #f87171;
-  --danger-soft: #2e1417;
-  --info: #38bdf8;
-  --info-soft: #0e2433;
+  --warning-soft: #2b1f09;
+  --danger: #fb7185;
+  --danger-soft: #2d1119;
+  --info: #d1d5db;
+  --info-soft: #1d212b;
 
-  /* Chart palette (~15% lightened for dark mode) */
-  --chart-1: #726bff;
-  --chart-2: #2dd4bf;
-  --chart-3: #fbbf24;
-  --chart-4: #fb7185;
-  --chart-5: #38bdf8;
-  --chart-6: #a78bfa;
-  --chart-7: #84cc16;
-  --chart-8: #94a3b8;
+  /* Chart palette (Chrome Silver, Laser Crimson, Emerald, Amber) */
+  --chart-1: #e11d48;
+  --chart-2: #d1d5db;
+  --chart-3: #10b981;
+  --chart-4: #f59e0b;
+  --chart-5: #9ca3af;
+  --chart-6: #fb7185;
+  --chart-7: #6b7280;
+  --chart-8: #f3f4f6;
 
   --shadow-drawer: none;
 }

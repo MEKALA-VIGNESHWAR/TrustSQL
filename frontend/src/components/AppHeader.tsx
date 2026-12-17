@@ -44,7 +44,7 @@ export function AppHeader({
   const currentRoute = getRouteForPath(pathname);
 
   return (
-    <header className="sticky top-0 z-20 flex h-[56px] items-center justify-between gap-3 border-b border-border bg-surface px-4 sm:px-6">
+    <header className="sticky top-0 z-20 flex h-[56px] items-center justify-between gap-3 border-b border-border bg-[var(--bg-sidebar,var(--surface))] px-4 sm:px-6">
       {/* Left: page title + workspace/source switcher */}
       <div className="flex min-w-0 items-center gap-3">
         <span className="truncate text-lead font-semibold text-text">
