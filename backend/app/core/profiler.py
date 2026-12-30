@@ -79,7 +79,7 @@ def _fetch_distinct_values(
     q_table = _quote_ident(table_name)
     q_col = _quote_ident(col_name)
     res = adapter.execute_readonly(
-        f"SELECT DISTINCT {q_col} AS val FROM {q_table} "
+        f"SELECT DISTINCT {q_col} AS val FROM {q_table} "  # nosec B608 — quoted identifiers from adapter.get_schema()
         f"WHERE {q_col} IS NOT NULL LIMIT {limit}",
         max_rows=limit,
     )
@@ -100,7 +100,7 @@ def _profile_column(
     q_table = _quote_ident(table_name)
     q_col = _quote_ident(col_name)
     stats = adapter.execute_readonly(
-        f"SELECT COUNT(*) AS total_cnt, "
+        f"SELECT COUNT(*) AS total_cnt, "  # nosec B608 — quoted identifiers from adapter.get_schema()
         f"COUNT({q_col}) AS non_null_cnt, "
         f"COUNT(DISTINCT {q_col}) AS distinct_cnt "
         f"FROM {q_table}",
@@ -124,7 +124,7 @@ def _profile_column(
     samples: list[str] = []
     if include_samples and non_null_cnt > 0:
         sample_res = adapter.execute_readonly(
-            f"SELECT DISTINCT {q_col} AS val FROM {q_table} "
+            f"SELECT DISTINCT {q_col} AS val FROM {q_table} "  # nosec B608 — quoted identifiers from adapter.get_schema()
             f"WHERE {q_col} IS NOT NULL LIMIT {sample_limit}",
             max_rows=sample_limit,
         )
@@ -202,7 +202,7 @@ def infer_relationships(
             q_table = _quote_ident(table_name)
             q_col = _quote_ident(col_name)
             res = adapter.execute_readonly(
-                f"SELECT COUNT(*) AS tot, COUNT({q_col}) AS nn, COUNT(DISTINCT {q_col}) AS dc FROM {q_table}",
+                f"SELECT COUNT(*) AS tot, COUNT({q_col}) AS nn, COUNT(DISTINCT {q_col}) AS dc FROM {q_table}",  # nosec B608 — quoted schema identifiers
                 max_rows=1,
             )
             row = res.rows[0] if res.rows else {}
@@ -338,7 +338,7 @@ def profile_source(
     table_profiles: list[TableProfile] = []
     for tbl in raw_tables:
         q_table = _quote_ident(tbl.name)
-        cnt_res = adapter.execute_readonly(f"SELECT COUNT(*) AS cnt FROM {q_table}", max_rows=1)
+        cnt_res = adapter.execute_readonly(f"SELECT COUNT(*) AS cnt FROM {q_table}", max_rows=1)  # nosec B608 — quoted schema table
         row_count = int(cnt_res.rows[0]["cnt"]) if cnt_res.rows else 0
         col_profiles = [
             _profile_column(

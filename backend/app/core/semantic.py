@@ -184,7 +184,7 @@ def test_metric_expression(
     elif table_name.strip():
         safe_table = table_name.strip().replace('"', '""')
         where_clause = f" WHERE {filters.strip()}" if filters.strip() else ""
-        sql = f'SELECT ({expr}) AS metric_value FROM "{safe_table}"{where_clause} LIMIT 1'
+        sql = f'SELECT ({expr}) AS metric_value FROM "{safe_table}"{where_clause} LIMIT 1'  # nosec B608 — always validated via validate_sql before execution
     else:
         sql = f"SELECT ({expr}) AS metric_value LIMIT 1"
 

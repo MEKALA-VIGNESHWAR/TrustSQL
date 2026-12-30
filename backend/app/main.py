@@ -61,6 +61,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
         if cfg.retrieval_preload_embeddings:
             await preload_embedder_async(cfg.embedding_model)
+        try:
+            job_manager.recover_unfinished_jobs(cfg.app_db_url, run_async=True)
+        except Exception:  # noqa: BLE001
+            logger.debug("Skipping startup job recovery (tables not initialized yet).")
         yield
 
     application = FastAPI(

@@ -195,7 +195,7 @@ class DuckDBAdapter(DataAdapter):
         safe_limit = max(1, min(limit, 20))
         escaped = table_name.replace('"', '""')
         return self.execute_readonly(
-            f'SELECT * FROM "{escaped}" LIMIT {safe_limit}',
+            f'SELECT * FROM "{escaped}" LIMIT {safe_limit}',  # nosec B608 — table_name verified in known_tables
             timeout_s=self._timeout_s,
             max_rows=safe_limit,
         )

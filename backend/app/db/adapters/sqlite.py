@@ -144,7 +144,7 @@ class SqliteAdapter(DataAdapter):
         safe_limit = max(1, min(limit, 20))
         quoted = engine.dialect.identifier_preparer.quote_identifier(table_name)
         return self.execute_readonly(
-            f"SELECT * FROM {quoted} LIMIT {safe_limit}",
+            f"SELECT * FROM {quoted} LIMIT {safe_limit}",  # nosec B608 — table_name verified in known_tables
             timeout_s=self._timeout_s,
             max_rows=safe_limit,
         )

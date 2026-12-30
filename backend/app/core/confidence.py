@@ -153,7 +153,7 @@ def load_confidence_model(path: str | Path) -> ConfidenceModelArtifact | None:
     if not model_path.exists():
         return None
     with model_path.open("rb") as fh:
-        artifact = pickle.load(fh)
+        artifact = pickle.load(fh)  # nosec B301 — local server-owned calibration artifact
     if isinstance(artifact, ConfidenceModelArtifact):
         return artifact
     return None

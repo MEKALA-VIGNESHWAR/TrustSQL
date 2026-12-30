@@ -83,7 +83,7 @@ def generate_deterministic_insights(
         else:
             period_expr = f"SUBSTR(CAST({qd} AS TEXT), 1, 7)"
         pop_sql = (
-            f"SELECT {period_expr} AS period, SUM({qn}) AS total_val "
+            f"SELECT {period_expr} AS period, SUM({qn}) AS total_val "  # nosec B608 — quoted schema identifiers + validated via validate_sql
             f"FROM {qt} WHERE {qd} IS NOT NULL GROUP BY period ORDER BY period DESC LIMIT 2"
         )
         vr, vq = validate_sql(
@@ -115,7 +115,7 @@ def generate_deterministic_insights(
     if cat_col:
         qc = _quote_ident(cat_col)
         conc_sql = (
-            f"SELECT {qc} AS category, SUM({qn}) AS total_val "
+            f"SELECT {qc} AS category, SUM({qn}) AS total_val "  # nosec B608 — quoted schema identifiers + validated via validate_sql
             f"FROM {qt} WHERE {qc} IS NOT NULL GROUP BY {qc} ORDER BY total_val DESC LIMIT 10"
         )
         vr2, vq2 = validate_sql(

@@ -34,6 +34,7 @@ class JobManager:
         self._handlers: dict[str, JobHandler] = {}
         self._futures: dict[str, Future[None]] = {}
         self._settings: Settings | None = None
+        self._llm_provider: Any | None = None
 
     def configure_settings(self, settings: Settings) -> None:
         """Bind runtime application settings for background worker handlers."""
@@ -42,6 +43,14 @@ class JobManager:
     def get_active_settings(self) -> Settings:
         """Return bound Settings instance or fallback to environment settings."""
         return self._settings if self._settings is not None else get_settings()
+
+    def configure_llm_provider(self, provider: Any | None) -> None:
+        """Bind an optional LLM provider override (used by deterministic tests)."""
+        self._llm_provider = provider
+
+    def get_llm_provider(self) -> Any | None:
+        """Return configured LLM provider override, or None for default factory."""
+        return self._llm_provider
 
     def register_handler(self, job_type: str, handler: JobHandler) -> None:
         """Register an execution handler for `job_type`."""
@@ -116,6 +125,74 @@ class JobManager:
         db.commit()
         db.refresh(job)
         return job
+
+    def cancel_by_idempotency_key(
+        self,
+        db: Session,
+        *,
+        workspace_id: str,
+        job_type: str,
+        idempotency_key: str,
+    ) -> BackgroundJob | None:
+        """Cancel an active background job matching `(workspace_id, job_type, idempotency_key)`."""
+        job = db.scalar(
+            select(BackgroundJob).where(
+                BackgroundJob.workspace_id == workspace_id,
+                BackgroundJob.job_type == job_type,
+                BackgroundJob.idempotency_key == idempotency_key,
+                BackgroundJob.status.in_(("queued", "running")),
+            )
+        )
+        if job is None:
+            return None
+        return self.request_cancel(db, workspace_id=workspace_id, job_id=job.id)
+
+    def recover_unfinished_jobs(
+        self,
+        app_db_url: str,
+        *,
+        run_async: bool = True,
+    ) -> list[str]:
+        """Recover queued or abandoned running jobs persisted before a server restart."""
+        session_factory = get_session_factory(app_db_url)
+        recovered_ids: list[str] = []
+        with session_factory() as db:
+            unfinished = db.scalars(
+                select(BackgroundJob)
+                .where(
+                    BackgroundJob.status.in_(("queued", "running")),
+                    BackgroundJob.cancel_requested.is_(False),
+                )
+                .order_by(BackgroundJob.created_at.asc())
+            ).all()
+
+            for job in unfinished:
+                if job.job_type not in self._handlers:
+                    continue
+                if job.attempts >= job.max_attempts:
+                    job.status = "failed"
+                    job.error_message = (
+                        "Job was interrupted by server restart after reaching max attempts."
+                    )
+                    job.finished_at = datetime.now(UTC)
+                    db.add(job)
+                    continue
+
+                job.status = "queued"
+                db.add(job)
+                recovered_ids.append(job.id)
+            db.commit()
+
+        for job_id in recovered_ids:
+            if run_async:
+                fut = self._executor.submit(self._run_job_with_retries, app_db_url, job_id)
+                self._futures[job_id] = fut
+            else:
+                self._run_job_with_retries(app_db_url, job_id)
+
+        if recovered_ids:
+            logger.info("Recovered %d unfinished background job(s) on startup.", len(recovered_ids))
+        return recovered_ids
 
     def get_worker_metrics(self, db: Session) -> dict[str, int]:
         """Return counts of background jobs by status plus active worker capacity."""

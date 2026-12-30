@@ -26,10 +26,15 @@ frontend/.vite/
 *.duckdb
 *.duckdb.wal
 *.pkl
+.coverage
+backend/.coverage
 chroma_db/
 data/chroma/
 data/uploads/
 data/report_outbox/
+backend/data/uploads/
+backend/data/report_outbox/
+backend/data/chroma/
 
 # IDE / OS
 .vscode/

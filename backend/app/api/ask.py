@@ -21,12 +21,20 @@ from app.config import Settings, get_settings
 from app.core.audit import record_audit_event
 from app.core.cache import normalize_question
 from app.core.errors import AppError
+from app.core.jobs import job_manager
 from app.core.permissions import WorkspaceRole, require_workspace_role
 from app.core.pipeline import run_ask_pipeline
 from app.core.uploads import neutralize_formula_cell
 from app.core.usage import enforce_usage_quotas
-from app.db.models import Clarification, DataSource, QueryLog, User, Workspace
-from app.db.session import get_db, get_session_factory
+from app.db.models import (
+    BackgroundJob,
+    Clarification,
+    DataSource,
+    QueryLog,
+    User,
+    Workspace,
+)
+from app.db.session import get_db
 from app.llm import LLMProvider
 from app.schemas.ask import (
     AskClarifyRequest,
@@ -132,6 +140,65 @@ async def ask_question(
     return resp
 
 
+def _handle_ask_query_job(
+    db: Session,
+    job: BackgroundJob,
+    payload: dict[str, object],
+) -> dict[str, object]:
+    """Durable worker handler executing an async Ask query with cancellation & retry safety."""
+    query_id = str(payload.get("query_log_id", ""))
+    workspace_id = str(payload.get("workspace_id", job.workspace_id))
+    source_id = str(payload.get("source_id", ""))
+    question = str(payload.get("question", ""))
+    parent_query_id = (
+        str(payload["parent_query_id"]) if payload.get("parent_query_id") else None
+    )
+    actor_email = str(payload.get("actor", "system"))
+
+    bg_qlog = db.get(QueryLog, query_id)
+    if bg_qlog is None:
+        return {"query_log_id": query_id, "status": "missing"}
+    if bg_qlog.cancelled or job.cancel_requested:
+        return {"query_log_id": query_id, "status": "cancelled"}
+
+    settings = job_manager.get_active_settings()
+    llm_override = job_manager.get_llm_provider()
+    resp = asyncio.run(
+        run_ask_pipeline(
+            db,
+            settings=settings,
+            workspace_id=workspace_id,
+            source_id=source_id,
+            question=question,
+            llm_provider=llm_override,
+            query_log=bg_qlog,
+            parent_query_id=parent_query_id,
+        )
+    )
+    if (
+        resp.status == "error"
+        and resp.error_code == "PIPELINE_ERROR"
+        and not bg_qlog.cancelled
+        and job.attempts < job.max_attempts
+    ):
+        bg_qlog.status = "running"
+        bg_qlog.current_stage = "understanding"
+        db.add(bg_qlog)
+        db.commit()
+        raise RuntimeError(resp.error_message or "Transient Ask pipeline failure")
+
+    _audit_ask_outcome(
+        db,
+        workspace_id=workspace_id,
+        actor=actor_email,
+        resp=resp,
+    )
+    return {"query_log_id": resp.query_log_id, "status": resp.status}
+
+
+job_manager.register_handler("ask_query", _handle_ask_query_job)
+
+
 @router.post("/jobs", response_model=AskResponse, status_code=status.HTTP_202_ACCEPTED)
 @limiter.limit("30/minute")
 async def create_async_ask_job(
@@ -142,7 +209,7 @@ async def create_async_ask_job(
     db: Annotated[Session, Depends(get_db)],
     llm_override: Annotated[LLMProvider | None, Depends(get_llm_provider_override)],
 ) -> AskResponse:
-    """Create a persisted Ask query job immediately and execute asynchronously (ANALYST+)."""
+    """Create a durable persisted Ask query job executed via JobManager (ANALYST+)."""
     del request
     _require_workspace_access(db, payload.workspace_id, current_user, min_role="ANALYST")
     enforce_usage_quotas(db, workspace_id=payload.workspace_id, settings=settings)
@@ -173,32 +240,25 @@ async def create_async_ask_job(
     db.refresh(qlog)
 
     query_id = qlog.id
-    actor_email = current_user.email
-
-    async def _run_in_background() -> None:
-        factory = get_session_factory(settings.app_db_url)
-        with factory() as bg_db:
-            bg_qlog = bg_db.get(QueryLog, query_id)
-            if bg_qlog is None or bg_qlog.cancelled:
-                return
-            resp = await run_ask_pipeline(
-                bg_db,
-                settings=settings,
-                workspace_id=payload.workspace_id,
-                source_id=payload.connection_id,
-                question=payload.question,
-                llm_provider=llm_override,
-                query_log=bg_qlog,
-                parent_query_id=payload.parent_query_id,
-            )
-            _audit_ask_outcome(
-                bg_db,
-                workspace_id=payload.workspace_id,
-                actor=actor_email,
-                resp=resp,
-            )
-
-    asyncio.create_task(_run_in_background())
+    job_manager.configure_settings(settings)
+    job_manager.configure_llm_provider(llm_override)
+    job_manager.enqueue(
+        db,
+        app_db_url=settings.app_db_url,
+        workspace_id=payload.workspace_id,
+        job_type="ask_query",
+        payload={
+            "query_log_id": query_id,
+            "workspace_id": payload.workspace_id,
+            "source_id": payload.connection_id,
+            "question": payload.question.strip(),
+            "parent_query_id": payload.parent_query_id,
+            "actor": current_user.email,
+        },
+        idempotency_key=f"ask:{query_id}",
+        max_attempts=2,
+        run_async=True,
+    )
     return AskResponse(
         status="running",
         query_log_id=query_id,
@@ -470,6 +530,12 @@ def cancel_ask_query(
         qlog.response_json = cancelled_payload.model_dump_json()
     db.add(qlog)
     db.commit()
+    job_manager.cancel_by_idempotency_key(
+        db,
+        workspace_id=qlog.workspace_id,
+        job_type="ask_query",
+        idempotency_key=f"ask:{qlog.id}",
+    )
     return CancelResponse(
         query_log_id=qlog.id,
         status=qlog.status,

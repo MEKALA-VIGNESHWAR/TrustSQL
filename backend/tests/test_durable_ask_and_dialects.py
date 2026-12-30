@@ -1,0 +1,309 @@
+"""Tests for P0 #3 (durable Ask jobs, restart recovery, retry, cancel) and P1 #5 (4-dialect SQL security matrix)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+
+import duckdb
+import pytest
+from cryptography.fernet import Fernet
+from fastapi.testclient import TestClient
+
+from app.api.ask import get_llm_provider_override
+from app.api.deps import limiter
+from app.config import Settings
+from app.core.jobs import job_manager
+from app.core.validator import SQLDialect, validate_sql
+from app.db.adapters.duckdb_adapter import DuckDBAdapter
+from app.db.base import Base
+from app.db.models import BackgroundJob, QueryLog
+from app.db.session import get_engine, get_session_factory
+from app.llm import FakeLLMProvider, LLMRequest
+from app.main import create_app
+
+# ---------------------------------------------------------------------------
+# P0 #3: Durable Ask Jobs — Restart Recovery, Retry, and Cancellation
+# ---------------------------------------------------------------------------
+
+
+def test_durable_ask_job_restart_recovery_retry_and_cancel(tmp_path: Path) -> None:
+    """Verify abandoned running/queued Ask jobs recover on startup, retry transient errors, and honor cancel."""
+    target_db = tmp_path / "durable_target.db"
+    with sqlite3.connect(target_db) as conn:
+        conn.execute("CREATE TABLE sales (id INTEGER PRIMARY KEY, region TEXT, amount REAL)")
+        conn.execute("INSERT INTO sales VALUES (1, 'North', 400.0), (2, 'South', 600.0)")
+        conn.commit()
+    target_dsn = f"sqlite+pysqlite:///{target_db.as_posix()}"
+
+    app_db = tmp_path / "durable_app.db"
+    app_db_url = f"sqlite+pysqlite:///{app_db.as_posix()}"
+    Base.metadata.create_all(bind=get_engine(app_db_url))
+    limiter.reset()
+
+    settings = Settings(
+        _env_file=None,
+        app_env="test",
+        app_db_url=app_db_url,
+        auth_enabled=True,
+        jwt_secret="test-jwt-secret-for-durable-ask-32chars",
+        encryption_key=Fernet.generate_key().decode("ascii"),
+        server_sources_json=json.dumps(
+            [{"id": "shop", "name": "Shop", "dialect": "sqlite", "dsn": target_dsn}]
+        ),
+        chroma_persist_dir=str(tmp_path / "chroma"),
+    )
+
+    attempts_seen = {"count": 0}
+
+    def _flaky_then_ok(req: LLMRequest) -> str:
+        if "Explain how the SQL" in req.system_prompt:
+            return json.dumps({"bullets": ["Summed sales amount across all regions."]})
+        attempts_seen["count"] += 1
+        if attempts_seen["count"] <= 2:
+            raise RuntimeError("Simulated transient provider outage")
+        return json.dumps(
+            {
+                "needs_clarification": False,
+                "sql": "SELECT SUM(amount) AS total_amount FROM sales",
+                "assumptions": [],
+                "uses_approved_metric": True,
+            }
+        )
+
+    fake_llm = FakeLLMProvider(handler=_flaky_then_ok)
+    app = create_app(settings)
+    app.dependency_overrides[get_llm_provider_override] = lambda: fake_llm
+
+    try:
+        with TestClient(app) as client:
+            tok = client.post(
+                "/api/auth/register",
+                json={"email": "owner@durable.test", "full_name": "Owner", "password": "Password123!"},
+            ).json()["access_token"]
+            headers = {"Authorization": f"Bearer {tok}"}
+
+            ws_id = client.get("/api/workspaces", headers=headers).json()[0]["id"]
+            src_id = client.post(
+                f"/api/workspaces/{ws_id}/sources",
+                json={"catalog_id": "shop"},
+                headers=headers,
+            ).json()["id"]
+            client.post(f"/api/workspaces/{ws_id}/sources/{src_id}/profile", headers=headers)
+
+            # 1. Simulate a server restart that left an abandoned `status="running"` Ask job in the DB
+            factory = get_session_factory(app_db_url)
+            with factory() as db:
+                abandoned_qlog = QueryLog(
+                    workspace_id=ws_id,
+                    source_id=src_id,
+                    question="What is gross revenue for 2026?",
+                    normalized_question="what is gross revenue for 2026",
+                    status="running",
+                    current_stage="writing_query",
+                )
+                db.add(abandoned_qlog)
+                db.flush()
+
+                abandoned_job = BackgroundJob(
+                    workspace_id=ws_id,
+                    job_type="ask_query",
+                    idempotency_key=f"ask:{abandoned_qlog.id}",
+                    status="running",
+                    attempts=0,
+                    max_attempts=3,
+                    payload_json=json.dumps(
+                        {
+                            "query_log_id": abandoned_qlog.id,
+                            "workspace_id": ws_id,
+                            "source_id": src_id,
+                            "question": abandoned_qlog.question,
+                            "actor": "owner@durable.test",
+                        }
+                    ),
+                )
+                # Also simulate an exhausted abandoned job that must be marked failed (not looped)
+                exhausted_job = BackgroundJob(
+                    workspace_id=ws_id,
+                    job_type="ask_query",
+                    idempotency_key="ask:exhausted",
+                    status="running",
+                    attempts=3,
+                    max_attempts=3,
+                    payload_json=json.dumps({"query_log_id": "missing"}),
+                )
+                # And a cancelled queued job that must NOT be recovered
+                cancelled_qlog = QueryLog(
+                    workspace_id=ws_id,
+                    source_id=src_id,
+                    question="Cancelled before restart",
+                    normalized_question="cancelled before restart",
+                    status="running",
+                    current_stage="understanding",
+                )
+                db.add(cancelled_qlog)
+                db.flush()
+                cancelled_job = BackgroundJob(
+                    workspace_id=ws_id,
+                    job_type="ask_query",
+                    idempotency_key=f"ask:{cancelled_qlog.id}",
+                    status="queued",
+                    attempts=0,
+                    max_attempts=2,
+                    payload_json=json.dumps({"query_log_id": cancelled_qlog.id}),
+                )
+                db.add_all([abandoned_job, exhausted_job, cancelled_job])
+                db.commit()
+
+                abandoned_qlog_id = abandoned_qlog.id
+                abandoned_job_id = abandoned_job.id
+                exhausted_job_id = exhausted_job.id
+                cancelled_qlog_id = cancelled_qlog.id
+                cancelled_job_id = cancelled_job.id
+
+            # Cancel the queued job via API before restart recovery
+            cancel_resp = client.post(f"/api/ask/{cancelled_qlog_id}/cancel", headers=headers)
+            assert cancel_resp.status_code == 200
+
+            # Run startup recovery synchronously (simulating fresh process boot)
+            job_manager.configure_settings(settings)
+            job_manager.configure_llm_provider(fake_llm)
+            recovered = job_manager.recover_unfinished_jobs(app_db_url, run_async=False)
+            assert abandoned_job_id in recovered
+            assert cancelled_job_id not in recovered
+            assert exhausted_job_id not in recovered
+
+            # Abandoned job retried after transient failure #1 and succeeded on attempt #2!
+            with factory() as db:
+                rec_job = db.get(BackgroundJob, abandoned_job_id)
+                assert rec_job is not None
+                assert rec_job.status == "succeeded"
+                assert rec_job.attempts >= 2
+
+                exh_job = db.get(BackgroundJob, exhausted_job_id)
+                assert exh_job is not None
+                assert exh_job.status == "failed"
+
+                can_job = db.get(BackgroundJob, cancelled_job_id)
+                assert can_job is not None
+                assert can_job.status == "cancelled"
+
+            final_q = client.get(f"/api/ask/{abandoned_qlog_id}", headers=headers)
+            assert final_q.status_code == 200
+            assert final_q.json()["status"] == "answered"
+            assert final_q.json()["answer"]["rows"][0]["total_amount"] == 1000.0
+    finally:
+        job_manager.configure_llm_provider(None)
+
+
+# ---------------------------------------------------------------------------
+# P1 #5: 4-Dialect Adversarial SQL Security Matrix + DuckDB Engine Isolation
+# ---------------------------------------------------------------------------
+
+_DIALECT_ATTACK_CASES: list[tuple[SQLDialect, str, str]] = [
+    # --- PostgreSQL ---
+    ("postgresql", "dml_delete", "DELETE FROM orders WHERE order_id = 1"),
+    ("postgresql", "ddl_drop", "DROP TABLE orders"),
+    ("postgresql", "writable_cte", "WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d"),
+    ("postgresql", "select_into", "SELECT * INTO hacked FROM orders"),
+    ("postgresql", "unapproved_schema", "SELECT * FROM private_tenant.orders"),
+    ("postgresql", "unapproved_catalog", "SELECT * FROM other_db.public.orders"),
+    ("postgresql", "system_catalog", "SELECT * FROM pg_catalog.pg_roles"),
+    ("postgresql", "info_schema", "SELECT * FROM information_schema.tables"),
+    ("postgresql", "danger_sleep", "SELECT pg_sleep(5) FROM orders"),
+    ("postgresql", "danger_file", "SELECT pg_read_file('/etc/passwd')"),
+    ("postgresql", "cartesian_join", "SELECT * FROM orders CROSS JOIN customers"),
+    ("postgresql", "recursive_cte", "WITH RECURSIVE r(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM r) SELECT * FROM r"),
+    ("postgresql", "multi_stmt", "SELECT order_id FROM orders; DROP TABLE orders"),
+    # --- SQLite ---
+    ("sqlite", "dml_update", "UPDATE orders SET amount = 0"),
+    ("sqlite", "ddl_create", "CREATE TABLE hacked (id INT)"),
+    ("sqlite", "pragma_abuse", "PRAGMA query_only = OFF"),
+    ("sqlite", "unapproved_schema", "SELECT * FROM attached_db.orders"),
+    ("sqlite", "system_catalog", "SELECT * FROM sqlite_master"),
+    ("sqlite", "danger_ext", "SELECT load_extension('evil.so')"),
+    ("sqlite", "danger_dos", "SELECT randomblob(100000000)"),
+    ("sqlite", "cartesian_join", "SELECT * FROM orders, customers"),
+    ("sqlite", "multi_stmt", "SELECT order_id FROM orders; DELETE FROM orders"),
+    # --- DuckDB ---
+    ("duckdb", "dml_insert", "INSERT INTO orders VALUES (99, 1, 10.0)"),
+    ("duckdb", "ddl_copy", "COPY orders TO '/tmp/exfil.csv'"),
+    ("duckdb", "unapproved_schema", "SELECT * FROM secret_schema.orders"),
+    ("duckdb", "system_secrets", "SELECT * FROM duckdb_secrets()"),
+    ("duckdb", "system_settings", "SELECT * FROM duckdb_settings()"),
+    ("duckdb", "danger_read_csv", "SELECT * FROM read_csv_auto('/etc/passwd')"),
+    ("duckdb", "danger_read_parquet", "SELECT * FROM read_parquet('/tmp/a.parquet')"),
+    ("duckdb", "danger_read_json", "SELECT * FROM read_json_auto('/tmp/a.json')"),
+    ("duckdb", "danger_glob", "SELECT * FROM glob('/*')"),
+    ("duckdb", "cartesian_join", "SELECT * FROM orders CROSS JOIN customers"),
+    # --- MySQL ---
+    ("mysql", "dml_delete", "DELETE FROM orders"),
+    ("mysql", "ddl_truncate", "TRUNCATE TABLE orders"),
+    ("mysql", "unapproved_schema", "SELECT * FROM admin_db.orders"),
+    ("mysql", "system_mysql", "SELECT * FROM mysql.user"),
+    ("mysql", "system_perf", "SELECT * FROM performance_schema.threads"),
+    ("mysql", "danger_sleep", "SELECT SLEEP(10) FROM orders"),
+    ("mysql", "danger_benchmark", "SELECT BENCHMARK(1000000, MD5('a')) FROM orders"),
+    ("mysql", "danger_load_file", "SELECT LOAD_FILE('/etc/passwd') FROM orders"),
+    ("mysql", "cartesian_join", "SELECT * FROM orders CROSS JOIN customers"),
+]
+
+
+@pytest.mark.parametrize(("dialect", "case_name", "bad_sql"), _DIALECT_ATTACK_CASES)
+def test_four_dialect_adversarial_sql_security_matrix(
+    dialect: SQLDialect,
+    case_name: str,
+    bad_sql: str,
+) -> None:
+    """Every adversarial SQL attack must be blocked across all 4 supported dialects."""
+    allowed = {
+        "orders": {"order_id", "customer_id", "amount"},
+        "customers": {"customer_id", "region"},
+    }
+    vr, vq = validate_sql(bad_sql, dialect=dialect, allowed_schema=allowed)
+    assert vr.valid is False, f"[{dialect}:{case_name}] unexpectedly passed: {bad_sql}"
+    assert vq is None
+
+
+@pytest.mark.parametrize("dialect", ["postgresql", "sqlite", "duckdb", "mysql"])
+def test_four_dialect_legitimate_join_passes_validation(dialect: SQLDialect) -> None:
+    """Legitimate read-only aggregate join passes validation on every supported dialect."""
+    allowed = {
+        "orders": {"order_id", "customer_id", "amount"},
+        "customers": {"customer_id", "region"},
+    }
+    sql = (
+        "SELECT c.region, SUM(o.amount) AS total_amount "
+        "FROM orders o JOIN customers c ON o.customer_id = c.customer_id "
+        "GROUP BY c.region ORDER BY total_amount DESC"
+    )
+    vr, vq = validate_sql(sql, dialect=dialect, allowed_schema=allowed)  # type: ignore[arg-type]
+    assert vr.valid is True, f"[{dialect}] failed: {vr.errors}"
+    assert vq is not None
+
+
+def test_duckdb_engine_blocks_external_file_access_defense_in_depth(tmp_path: Path) -> None:
+    """Verify DuckDB itself blocks read_csv_auto & writes even if AST validator were bypassed."""
+    db_file = tmp_path / "sec.duckdb"
+    secret_csv = tmp_path / "host_secret.csv"
+    secret_csv.write_text("secret\ntop_secret_value\n", encoding="utf-8")
+
+    conn = duckdb.connect(str(db_file))
+    conn.execute("CREATE TABLE orders (order_id INT, amount DOUBLE)")
+    conn.execute("INSERT INTO orders VALUES (1, 100.0)")
+    conn.close()
+
+    adapter = DuckDBAdapter(f"duckdb:///{db_file.as_posix()}", timeout_s=5)
+    try:
+        assert adapter.test().is_readonly is True
+
+        # Engine-level external file read is blocked by `SET enable_external_access = false`
+        with pytest.raises(duckdb.Error):
+            adapter.execute_readonly(f"SELECT * FROM read_csv_auto('{secret_csv.as_posix()}')")
+
+        # Engine-level write is blocked by `read_only=True`
+        with pytest.raises(duckdb.Error):
+            adapter.execute_readonly("INSERT INTO orders VALUES (2, 200.0)")
+    finally:
+        adapter.close()

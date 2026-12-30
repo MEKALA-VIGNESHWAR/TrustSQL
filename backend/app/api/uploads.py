@@ -292,7 +292,7 @@ def _preview_staged_table(
         cols = [c.name for c in tbl_info.columns]
         q_tbl = '"' + target_tbl.replace('"', '""') + '"'
         res_all = adapter.execute_readonly(
-            f"SELECT * FROM {q_tbl} LIMIT 1000",
+            f"SELECT * FROM {q_tbl} LIMIT 1000",  # nosec B608 — q_tbl verified against adapter.get_schema()
             timeout_s=settings.query_timeout_s,
             max_rows=1000,
         )
@@ -306,7 +306,7 @@ def _preview_staged_table(
             ]
         else:
             cnt_res = adapter.execute_readonly(
-                f"SELECT COUNT(*) AS cnt FROM {q_tbl}",
+                f"SELECT COUNT(*) AS cnt FROM {q_tbl}",  # nosec B608 — q_tbl verified against schema
                 timeout_s=settings.query_timeout_s,
                 max_rows=1,
             )
@@ -322,7 +322,7 @@ def _preview_staged_table(
                     page_size=page_size,
                 )
             paged = adapter.execute_readonly(
-                f"SELECT * FROM {q_tbl} LIMIT {int(page_size)} OFFSET {int(offset)}",
+                f"SELECT * FROM {q_tbl} LIMIT {int(page_size)} OFFSET {int(offset)}",  # nosec B608 — verified schema table + int bounds
                 timeout_s=settings.query_timeout_s,
                 max_rows=page_size,
             )
