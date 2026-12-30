@@ -13,6 +13,7 @@ from typing import Any
 
 from sqlalchemy import func, select, update
 from sqlalchemy.engine import CursorResult
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -138,7 +139,22 @@ class JobManager:
             scheduled_for=datetime.now(UTC),
         )
         db.add(job)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            if clean_idem:
+                existing = db.scalar(
+                    select(BackgroundJob).where(
+                        BackgroundJob.workspace_id == workspace_id,
+                        BackgroundJob.job_type == job_type,
+                        BackgroundJob.idempotency_key == clean_idem,
+                        BackgroundJob.status.in_(("queued", "running", "succeeded")),
+                    )
+                )
+                if existing is not None:
+                    return existing
+            raise
         db.refresh(job)
 
         if run_async:
@@ -216,18 +232,42 @@ class JobManager:
                 if job.job_type not in self._handlers:
                     continue
                 if job.attempts >= job.max_attempts:
-                    job.status = "failed"
-                    job.error_message = (
+                    err_msg = (
                         "Job was interrupted by server restart after reaching max attempts."
                     )
-                    job.finished_at = datetime.now(UTC)
-                    db.add(job)
-                    self._notify_permanent_failure(db, job, job.error_message)
+                    fail_res: CursorResult[Any] = db.execute(
+                        update(BackgroundJob)
+                        .where(
+                            BackgroundJob.id == job.id,
+                            BackgroundJob.status.in_(("queued", "running")),
+                            BackgroundJob.cancel_requested.is_(False),
+                            BackgroundJob.attempts >= BackgroundJob.max_attempts,
+                        )
+                        .values(
+                            status="failed",
+                            error_message=err_msg,
+                            finished_at=datetime.now(UTC),
+                        )
+                    )  # type: ignore[assignment]
+                    if (fail_res.rowcount or 0) == 1:
+                        self._notify_permanent_failure(db, job, err_msg)
                     continue
 
-                job.status = "queued"
-                db.add(job)
-                recovered_ids.append(job.id)
+                if job.status == "running":
+                    requeue_res: CursorResult[Any] = db.execute(
+                        update(BackgroundJob)
+                        .where(
+                            BackgroundJob.id == job.id,
+                            BackgroundJob.status == "running",
+                            BackgroundJob.cancel_requested.is_(False),
+                            BackgroundJob.attempts < BackgroundJob.max_attempts,
+                        )
+                        .values(status="queued")
+                    )  # type: ignore[assignment]
+                    if (requeue_res.rowcount or 0) == 1:
+                        recovered_ids.append(job.id)
+                else:
+                    recovered_ids.append(job.id)
             db.commit()
 
         for job_id in recovered_ids:

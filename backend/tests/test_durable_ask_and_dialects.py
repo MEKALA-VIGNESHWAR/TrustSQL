@@ -646,3 +646,96 @@ def test_durable_job_idempotency_shutdown_and_failed_query_log_cleanup(tmp_path:
     recreated = mgr._ensure_executor()
     assert recreated is not None
     mgr.shutdown(wait=True)
+
+
+def test_db_enforced_concurrent_enqueue_idempotency_and_concurrent_recovery(
+    tmp_path: Path,
+) -> None:
+    """Verify DB partial unique index prevents concurrent duplicate jobs and concurrent recovery executes once."""
+    from sqlalchemy import func, select
+
+    app_db = tmp_path / "concurrent_idemp.db"
+    app_db_url = f"sqlite+pysqlite:///{app_db.as_posix()}"
+    Base.metadata.create_all(bind=get_engine(app_db_url))
+
+    mgr = JobManager(max_workers=2)
+    factory = get_session_factory(app_db_url)
+    executed = {"count": 0}
+    lock = threading.Lock()
+
+    def _ok_handler(
+        _db: object, _job: BackgroundJob, _payload: dict[str, object]
+    ) -> dict[str, object]:
+        with lock:
+            executed["count"] += 1
+        return {"ok": True}
+
+    mgr.register_handler("idemp_test", _ok_handler)
+
+    # 1. Two threads race to enqueue the exact same idempotency_key -> DB index allows strictly 1 active row
+    barrier = threading.Barrier(2)
+    returned_ids: list[str] = []
+
+    def _enqueue_worker() -> None:
+        with factory() as db:
+            barrier.wait(timeout=5)
+            j = mgr.enqueue(
+                db,
+                app_db_url=app_db_url,
+                workspace_id="ws-conc",
+                job_type="idemp_test",
+                payload={"x": 1},
+                idempotency_key="same-key-race",
+                max_attempts=2,
+                run_async=False,
+            )
+            with lock:
+                returned_ids.append(j.id)
+
+    t1 = threading.Thread(target=_enqueue_worker)
+    t2 = threading.Thread(target=_enqueue_worker)
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+
+    assert len(returned_ids) == 2
+    assert returned_ids[0] == returned_ids[1]
+    with factory() as db:
+        total_rows = db.scalar(
+            select(func.count(BackgroundJob.id)).where(
+                BackgroundJob.idempotency_key == "same-key-race"
+            )
+        )
+        assert total_rows == 1
+
+    # 2. Two threads race recover_unfinished_jobs on an abandoned running job -> executes strictly once
+    executed["count"] = 0
+    with factory() as db:
+        abandoned = BackgroundJob(
+            workspace_id="ws-conc",
+            job_type="idemp_test",
+            idempotency_key="recover-race-1",
+            status="running",
+            attempts=0,
+            max_attempts=2,
+            payload_json="{}",
+        )
+        db.add(abandoned)
+        db.commit()
+
+    rec_barrier = threading.Barrier(2)
+
+    def _recover_worker() -> None:
+        rec_barrier.wait(timeout=5)
+        mgr.recover_unfinished_jobs(app_db_url, run_async=False)
+
+    r1 = threading.Thread(target=_recover_worker)
+    r2 = threading.Thread(target=_recover_worker)
+    r1.start()
+    r2.start()
+    r1.join(timeout=10)
+    r2.join(timeout=10)
+    mgr.shutdown(wait=True)
+
+    assert executed["count"] == 1

@@ -8,10 +8,12 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -563,6 +565,17 @@ class BackgroundJob(Base):
     """Durable background job record supporting retries, cancellation, and idempotency."""
 
     __tablename__ = "background_jobs"
+    __table_args__ = (
+        Index(
+            "uq_background_jobs_active_idempotency",
+            "workspace_id",
+            "job_type",
+            "idempotency_key",
+            unique=True,
+            sqlite_where=text("idempotency_key != '' AND status IN ('queued', 'running')"),
+            postgresql_where=text("idempotency_key <> '' AND status IN ('queued', 'running')"),
+        ),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     workspace_id: Mapped[str] = mapped_column(
