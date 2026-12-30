@@ -185,6 +185,23 @@ def test_zip_upload_multi_file_relationships_review_ask_and_delete(tmp_path: Pat
     )
     assert confirm.status_code == 200
     assert len(confirm.json()) == 1
+    assert confirm.json()[0]["origin"] == "user_confirmed"
+
+    # Multi-table ZIP detail and per-table preview work cleanly
+    zip_detail = client.get(
+        f"/api/workspaces/{ws_id}/datasets/{dataset_id}",
+        headers=ha,
+    )
+    assert zip_detail.status_code == 200
+    assert len(zip_detail.json()["tables"]) == 3
+    assert zip_detail.json()["relationships"][0]["origin"] == "user_confirmed"
+
+    orders_preview = client.get(
+        f"/api/workspaces/{ws_id}/datasets/{dataset_id}/preview?table_name=orders",
+        headers=ha,
+    )
+    assert orders_preview.status_code == 200
+    assert orders_preview.json()["total_rows"] == 4
 
     # Query the unified ZIP dataset in plain English via /api/ask
     ask_res = client.post(
@@ -252,3 +269,39 @@ def test_zip_duplicate_filenames_and_security_guards(tmp_path: Path) -> None:
     with pytest.raises(AppError) as exc_many:
         extract_zip_bundle_securely(many_zip, tmp_path / "many", max_files=5)
     assert exc_many.value.code == "TOO_MANY_FILES"
+
+    # 7. Nested archive inside ZIP must be explicitly rejected
+    inner_zip = _make_zip_bytes([("secret.csv", b"id\n1\n")])
+    nested_zip = _make_zip_bytes([("valid.csv", b"id\n1\n"), ("nested.zip", inner_zip)])
+    with pytest.raises(AppError) as exc_nested:
+        extract_zip_bundle_securely(nested_zip, tmp_path / "nested")
+    assert exc_nested.value.code == "NESTED_ARCHIVE_NOT_ALLOWED"
+
+    # 8. Transactional cleanup on partial failure during stage_zip_entries
+    from sqlalchemy import inspect as sa_inspect
+
+    from app.core.zip_bundle import stage_zip_entries
+    from app.db.session import get_engine
+
+    two_csv_zip = _make_zip_bytes(
+        [
+            ("first_ok.csv", b"id,name\n1,Alice\n2,Bob\n"),
+            ("second_over_limit.csv", b"id,name\n3,Carol\n4,Dave\n5,Eve\n"),
+        ]
+    )
+    ext_two = extract_zip_bundle_securely(two_csv_zip, tmp_path / "tx_extract")
+    tx_db = tmp_path / "tx_staging.db"
+    tx_engine = get_engine(f"sqlite+pysqlite:///{tx_db.as_posix()}")
+    try:
+        with pytest.raises(AppError) as tx_err:
+            stage_zip_entries(
+                ext_two.entries,
+                rw_engine=tx_engine,
+                staging_schema=None,
+                max_total_rows=3,
+            )
+        assert tx_err.value.code == "ROW_LIMIT_EXCEEDED"
+        # First table must have been rolled back / dropped on second table failure!
+        assert sa_inspect(tx_engine).get_table_names() == []
+    finally:
+        tx_engine.dispose()

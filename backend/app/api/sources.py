@@ -7,11 +7,14 @@ from fastapi import APIRouter, Depends, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_workspace_for_user
+from app.api.deps import get_current_user, get_workspace_admin, get_workspace_for_user
 from app.config import Settings, get_settings
+from app.core.audit import record_audit_event
 from app.core.crypto import decrypt_secret, encrypt_secret
 from app.core.errors import AppError
 from app.db.adapters.base import DataAdapter, compute_schema_hash
+from app.db.adapters.duckdb_adapter import DuckDBAdapter
+from app.db.adapters.mysql import MySQLAdapter
 from app.db.adapters.postgres import PostgresAdapter
 from app.db.adapters.sqlite import SqliteAdapter
 from app.db.models import DataSource, User, Workspace
@@ -38,6 +41,10 @@ def build_adapter(
         return PostgresAdapter(dsn=dsn, timeout_s=timeout_s, schema=schema or "public")
     if dialect == "sqlite":
         return SqliteAdapter(dsn=dsn, timeout_s=timeout_s)
+    if dialect == "duckdb":
+        return DuckDBAdapter(dsn=dsn, timeout_s=timeout_s)
+    if dialect == "mysql":
+        return MySQLAdapter(dsn=dsn, timeout_s=timeout_s, schema=schema)
     raise AppError(
         code="UNSUPPORTED_DIALECT",
         message=f"Unsupported dialect '{dialect}'.",
@@ -97,7 +104,8 @@ def list_workspace_sources(
 )
 def register_workspace_source(
     payload: DataSourceRegisterRequest,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
+    current_user: Annotated[User, Depends(get_current_user)],
     settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
 ) -> DataSourceResponse:
@@ -139,6 +147,13 @@ def register_workspace_source(
         last_tested_at=now,
     )
     db.add(src)
+    record_audit_event(
+        db,
+        workspace_id=workspace.id,
+        actor=current_user.email,
+        action="source_registered",
+        detail={"catalog_id": entry["id"], "name": src.name, "dialect": src.dialect},
+    )
     db.commit()
     db.refresh(src)
     return _to_source_response(src)
@@ -150,7 +165,7 @@ def register_workspace_source(
 )
 def test_workspace_source(
     source_id: str,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
 ) -> DataSourceTestResponse:
@@ -199,10 +214,11 @@ def test_workspace_source(
 )
 def delete_workspace_source(
     source_id: str,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> Response:
-    """Remove a registered data source from the caller's workspace."""
+    """Remove a registered data source from the caller's workspace (ADMIN+)."""
     src = db.scalar(
         select(DataSource).where(
             DataSource.id == source_id,
@@ -215,6 +231,13 @@ def delete_workspace_source(
             message="Data source not found in this workspace.",
             status_code=404,
         )
+    record_audit_event(
+        db,
+        workspace_id=workspace.id,
+        actor=current_user.email,
+        action="source_deleted",
+        detail={"source_id": src.id, "name": src.name},
+    )
     db.delete(src)
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)

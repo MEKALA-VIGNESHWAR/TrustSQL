@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import stat
 import time
@@ -14,6 +15,8 @@ from sqlalchemy.engine import Engine
 
 from app.core.errors import AppError
 from app.core.uploads import (
+    MAX_UPLOAD_ROWS,
+    drop_staging_table,
     import_dataframe_to_staging,
     parse_upload_dataframe,
     sanitize_identifier,
@@ -26,6 +29,16 @@ from app.schemas.uploads import (
 )
 
 SUPPORTED_ZIP_EXTENSIONS = {".csv", ".xlsx", ".json"}
+_NESTED_ARCHIVE_EXTENSIONS = {
+    ".zip",
+    ".tar",
+    ".gz",
+    ".tgz",
+    ".bz2",
+    ".xz",
+    ".7z",
+    ".rar",
+}
 _IGNORED_NAMES = {".ds_store", "thumbs.db"}
 _MAX_ZIP_FILES_DEFAULT = 50
 _MAX_PROCESSING_S_DEFAULT = 30.0
@@ -158,6 +171,13 @@ def extract_zip_bundle_securely(
                     )
 
                 ext = PurePosixPath(info.filename).suffix.lower()
+                lower_member = info.filename.lower()
+                if ext in _NESTED_ARCHIVE_EXTENSIONS or lower_member.endswith(".tar.gz"):
+                    raise AppError(
+                        code="NESTED_ARCHIVE_NOT_ALLOWED",
+                        message=f"Nested archive '{info.filename}' is not permitted inside a ZIP upload.",
+                        status_code=400,
+                    )
                 if ext not in SUPPORTED_ZIP_EXTENSIONS:
                     result.skipped.append(
                         ZipSkippedFile(
@@ -253,84 +273,104 @@ def stage_zip_entries(
     rw_engine: Engine,
     staging_schema: str | None,
     max_processing_s: float = _MAX_PROCESSING_S_DEFAULT,
+    max_total_rows: int = MAX_UPLOAD_ROWS,
 ) -> tuple[list[ZipFileSummary], list[ZipSkippedFile], list[str], DatasetQualityProfile | None]:
-    """Parse, sanitize, and import each extracted file into one unified staging DB/schema."""
+    """Parse, sanitize, and transactionally import each extracted file into one unified staging DB/schema."""
     started = time.monotonic()
     summaries: list[ZipFileSummary] = []
     skipped: list[ZipSkippedFile] = []
     staged_tables: list[str] = []
     used_table_names: set[str] = set()
     first_profile: DatasetQualityProfile | None = None
+    cumulative_rows = 0
 
-    for entry in entries:
-        if (time.monotonic() - started) > max_processing_s:
+    try:
+        for entry in entries:
+            if (time.monotonic() - started) > max_processing_s:
+                raise AppError(
+                    code="PROCESSING_TIMEOUT",
+                    message="Multi-file ZIP processing exceeded time limit.",
+                    status_code=408,
+                )
+
+            sheets: list[str | None] = (
+                list(entry.sheet_names) if entry.file_type == "xlsx" and entry.sheet_names else [None]
+            )
+            for sheet in sheets:
+                try:
+                    df = parse_upload_dataframe(
+                        entry.disk_path,
+                        entry.file_type,
+                        sheet_name=sheet,
+                        max_rows=max_total_rows,
+                    )
+                except AppError as exc:
+                    if exc.code == "ROW_LIMIT_EXCEEDED":
+                        raise
+                    label = f"{entry.archive_name} ({sheet})" if sheet else entry.archive_name
+                    skipped.append(ZipSkippedFile(filename=label, reason=exc.message))
+                    continue
+
+                from app.core.uploads import build_quality_profile
+
+                q_profile = build_quality_profile(df)
+                cumulative_rows += q_profile.row_count
+                if cumulative_rows > max_total_rows:
+                    raise AppError(
+                        code="ROW_LIMIT_EXCEEDED",
+                        message=f"ZIP dataset exceeds the {max_total_rows} total row limit.",
+                        status_code=413,
+                    )
+                if first_profile is None:
+                    first_profile = q_profile
+
+                raw_stem = (
+                    f"{PurePosixPath(entry.archive_name).stem}_{sheet}"
+                    if sheet and len(sheets) > 1
+                    else PurePosixPath(entry.archive_name).stem
+                )
+                base_table = sanitize_identifier(raw_stem, fallback="uploaded_table")
+                target_table = base_table
+                warnings: list[str] = []
+                if target_table in used_table_names:
+                    suffix = 2
+                    while f"{base_table}_{suffix}" in used_table_names:
+                        suffix += 1
+                    target_table = f"{base_table}_{suffix}"
+                    warnings.append(
+                        f"Duplicate table name resolved to '{target_table}'."
+                    )
+                used_table_names.add(target_table)
+
+                clean_table = import_dataframe_to_staging(
+                    df=df,
+                    engine=rw_engine,
+                    table_name=target_table,
+                    staging_schema=staging_schema or None,
+                )
+                staged_tables.append(clean_table)
+                summaries.append(
+                    ZipFileSummary(
+                        filename=(
+                            f"{entry.archive_name}:{sheet}" if sheet else entry.archive_name
+                        ),
+                        table_name=clean_table,
+                        file_type=entry.file_type,
+                        row_count=q_profile.row_count,
+                        column_count=len(q_profile.columns),
+                        warnings=warnings,
+                    )
+                )
+
+        if not summaries:
             raise AppError(
-                code="PROCESSING_TIMEOUT",
-                message="Multi-file ZIP processing exceeded time limit.",
-                status_code=408,
+                code="NO_VALID_FILES",
+                message="No files in the ZIP archive could be parsed into valid tables.",
+                status_code=400,
             )
-
-        sheets: list[str | None] = (
-            list(entry.sheet_names) if entry.file_type == "xlsx" and entry.sheet_names else [None]
-        )
-        for sheet in sheets:
-            try:
-                df = parse_upload_dataframe(
-                    entry.disk_path, entry.file_type, sheet_name=sheet
-                )
-            except AppError as exc:
-                label = f"{entry.archive_name} ({sheet})" if sheet else entry.archive_name
-                skipped.append(ZipSkippedFile(filename=label, reason=exc.message))
-                continue
-
-            from app.core.uploads import build_quality_profile
-
-            q_profile = build_quality_profile(df)
-            if first_profile is None:
-                first_profile = q_profile
-
-            raw_stem = (
-                f"{PurePosixPath(entry.archive_name).stem}_{sheet}"
-                if sheet and len(sheets) > 1
-                else PurePosixPath(entry.archive_name).stem
-            )
-            base_table = sanitize_identifier(raw_stem, fallback="uploaded_table")
-            target_table = base_table
-            warnings: list[str] = []
-            if target_table in used_table_names:
-                suffix = 2
-                while f"{base_table}_{suffix}" in used_table_names:
-                    suffix += 1
-                target_table = f"{base_table}_{suffix}"
-                warnings.append(
-                    f"Duplicate table name resolved to '{target_table}'."
-                )
-            used_table_names.add(target_table)
-
-            clean_table = import_dataframe_to_staging(
-                df=df,
-                engine=rw_engine,
-                table_name=target_table,
-                staging_schema=staging_schema or None,
-            )
-            staged_tables.append(clean_table)
-            summaries.append(
-                ZipFileSummary(
-                    filename=(
-                        f"{entry.archive_name}:{sheet}" if sheet else entry.archive_name
-                    ),
-                    table_name=clean_table,
-                    file_type=entry.file_type,
-                    row_count=q_profile.row_count,
-                    column_count=len(q_profile.columns),
-                    warnings=warnings,
-                )
-            )
-
-    if not summaries:
-        raise AppError(
-            code="NO_VALID_FILES",
-            message="No files in the ZIP archive could be parsed into valid tables.",
-            status_code=400,
-        )
-    return summaries, skipped, staged_tables, first_profile
+        return summaries, skipped, staged_tables, first_profile
+    except Exception:
+        for tbl in staged_tables:
+            with contextlib.suppress(Exception):
+                drop_staging_table(rw_engine, tbl, staging_schema=staging_schema or None)
+        raise

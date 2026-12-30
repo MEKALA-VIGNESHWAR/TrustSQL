@@ -1,0 +1,216 @@
+"""Durable DB-persisted background job manager with idempotency, retries, and cancellation."""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.config import Settings, get_settings
+from app.db.models import BackgroundJob
+from app.db.session import get_session_factory
+
+logger = logging.getLogger("trustsql.jobs")
+
+JobHandler = Callable[[Session, BackgroundJob, dict[str, Any]], dict[str, Any]]
+
+
+class JobManager:
+    """Bounded worker pool backed by durable `background_jobs` state."""
+
+    def __init__(self, max_workers: int = 4) -> None:
+        """Initialize worker thread pool and job type handler registry."""
+        self._max_workers = max_workers
+        self._executor = ThreadPoolExecutor(
+            max_workers=max_workers, thread_name_prefix="trustsql-worker"
+        )
+        self._handlers: dict[str, JobHandler] = {}
+        self._futures: dict[str, Future[None]] = {}
+        self._settings: Settings | None = None
+
+    def configure_settings(self, settings: Settings) -> None:
+        """Bind runtime application settings for background worker handlers."""
+        self._settings = settings
+
+    def get_active_settings(self) -> Settings:
+        """Return bound Settings instance or fallback to environment settings."""
+        return self._settings if self._settings is not None else get_settings()
+
+    def register_handler(self, job_type: str, handler: JobHandler) -> None:
+        """Register an execution handler for `job_type`."""
+        self._handlers[job_type] = handler
+
+    def enqueue(
+        self,
+        db: Session,
+        *,
+        app_db_url: str,
+        workspace_id: str,
+        job_type: str,
+        payload: dict[str, Any],
+        idempotency_key: str = "",
+        max_attempts: int = 3,
+        run_async: bool = True,
+    ) -> BackgroundJob:
+        """Persist a background job (deduplicating active idempotency keys) and dispatch it."""
+        clean_idem = idempotency_key.strip()[:128]
+        if clean_idem:
+            existing = db.scalar(
+                select(BackgroundJob).where(
+                    BackgroundJob.workspace_id == workspace_id,
+                    BackgroundJob.job_type == job_type,
+                    BackgroundJob.idempotency_key == clean_idem,
+                    BackgroundJob.status.in_(("queued", "running", "succeeded")),
+                )
+            )
+            if existing is not None:
+                return existing
+
+        job = BackgroundJob(
+            workspace_id=workspace_id,
+            job_type=job_type,
+            idempotency_key=clean_idem,
+            status="queued",
+            payload_json=json.dumps(payload, default=str),
+            max_attempts=max(1, min(max_attempts, 5)),
+            scheduled_for=datetime.now(UTC),
+        )
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+
+        if run_async:
+            fut = self._executor.submit(self._run_job_with_retries, app_db_url, job.id)
+            self._futures[job.id] = fut
+        else:
+            self._run_job_with_retries(app_db_url, job.id)
+            db.expire(job)
+            db.refresh(job)
+        return job
+
+    def request_cancel(self, db: Session, *, workspace_id: str, job_id: str) -> BackgroundJob | None:
+        """Request cancellation of a queued or running background job."""
+        job = db.scalar(
+            select(BackgroundJob).where(
+                BackgroundJob.id == job_id,
+                BackgroundJob.workspace_id == workspace_id,
+            )
+        )
+        if job is None:
+            return None
+        job.cancel_requested = True
+        fut = self._futures.get(job.id)
+        if fut is not None and not fut.done():
+            fut.cancel()
+        if job.status == "queued":
+            job.status = "cancelled"
+            job.finished_at = datetime.now(UTC)
+        db.add(job)
+        db.commit()
+        db.refresh(job)
+        return job
+
+    def get_worker_metrics(self, db: Session) -> dict[str, int]:
+        """Return counts of background jobs by status plus active worker capacity."""
+        rows = db.execute(
+            select(BackgroundJob.status, func.count(BackgroundJob.id)).group_by(
+                BackgroundJob.status
+            )
+        ).all()
+        counts: dict[str, int] = {str(st): int(cnt) for st, cnt in rows}
+        active_futures = sum(1 for f in list(self._futures.values()) if not f.done())
+        return {
+            "max_workers": self._max_workers,
+            "active_workers": active_futures,
+            "queued": int(counts.get("queued", 0)),
+            "running": int(counts.get("running", 0)),
+            "succeeded": int(counts.get("succeeded", 0)),
+            "failed": int(counts.get("failed", 0)),
+            "cancelled": int(counts.get("cancelled", 0)),
+        }
+
+    def _run_job_with_retries(self, app_db_url: str, job_id: str) -> None:
+        """Execute a persisted job in its own DB session with retry & cancellation checks."""
+        session_factory = get_session_factory(app_db_url)
+        try:
+            with session_factory() as db:
+                job = db.get(BackgroundJob, job_id)
+                if job is None:
+                    return
+                if job.cancel_requested or job.status == "cancelled":
+                    job.status = "cancelled"
+                    job.finished_at = datetime.now(UTC)
+                    db.add(job)
+                    db.commit()
+                    return
+
+                handler = self._handlers.get(job.job_type)
+                if handler is None:
+                    job.status = "failed"
+                    job.error_message = f"No handler registered for job_type '{job.job_type}'."
+                    job.finished_at = datetime.now(UTC)
+                    db.add(job)
+                    db.commit()
+                    return
+
+                payload = json.loads(job.payload_json or "{}")
+                while job.attempts < job.max_attempts:
+                    db.expire(job)
+                    db.refresh(job)
+                    if job.cancel_requested:
+                        job.status = "cancelled"
+                        job.finished_at = datetime.now(UTC)
+                        db.add(job)
+                        db.commit()
+                        return
+
+                    job.attempts += 1
+                    job.status = "running"
+                    if job.started_at is None:
+                        job.started_at = datetime.now(UTC)
+                    db.add(job)
+                    db.commit()
+
+                    try:
+                        result_obj = handler(db, job, payload)
+                        job.status = "succeeded"
+                        job.result_json = json.dumps(result_obj, default=str)
+                        job.error_message = ""
+                        job.finished_at = datetime.now(UTC)
+                        db.add(job)
+                        db.commit()
+                        return
+                    except Exception as exc:  # noqa: BLE001
+                        logger.warning(
+                            "Background job %s attempt %d/%d failed: %s",
+                            job.id,
+                            job.attempts,
+                            job.max_attempts,
+                            type(exc).__name__,
+                        )
+                        db.rollback()
+                        job = db.get(BackgroundJob, job_id)
+                        if job is None:
+                            return
+                        job.error_message = f"{type(exc).__name__}: {exc}"[:500]
+                        if job.attempts >= job.max_attempts:
+                            job.status = "failed"
+                            job.finished_at = datetime.now(UTC)
+                            db.add(job)
+                            db.commit()
+                            return
+                        db.add(job)
+                        db.commit()
+                        time.sleep(min(0.2 * job.attempts, 1.0))
+        finally:
+            self._futures.pop(job_id, None)
+
+
+job_manager = JobManager(max_workers=4)

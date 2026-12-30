@@ -3,7 +3,7 @@
 All LLM prompts live ONLY in this module.
 """
 
-from typing import Literal
+from app.core.validator import SQLDialect
 
 PROMPT_VERSION = "2026-12-01.v1"
 
@@ -25,7 +25,7 @@ def wrap_untrusted_data(label: str, content: str) -> str:
 
 def build_sql_generation_prompt(
     *,
-    dialect: Literal["postgresql", "sqlite"],
+    dialect: SQLDialect,
     question: str,
     schema_context: str,
     semantic_context: str = "",
@@ -57,7 +57,7 @@ def build_sql_generation_prompt(
 
 def build_sql_repair_prompt(
     *,
-    dialect: Literal["postgresql", "sqlite"],
+    dialect: SQLDialect,
     question: str,
     failed_sql: str,
     error_reason: str,

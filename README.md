@@ -2,308 +2,275 @@
 
 # TrustSQL
 
-### **Your Data. Your Questions. Instant Insights.**
+### **Your Data. Your Questions. Verified Business Intelligence.**
 
-*A Universal Business Intelligence Platform that turns plain-English questions into AST-validated, read-only SQL across PostgreSQL databases and uploaded CSV, Excel, JSON, and ZIP datasets.*
+*A Universal Business Intelligence Platform that connects operational databases and multi-file spreadsheets, generates AST-validated and semantically verified read-only SQL, powers live BI dashboards and scheduled alerts, and abstains when an answer cannot be trusted.*
 
-[![Python 3.11](https://img.shields.io/badge/Python-3.11-0F172A?style=flat-square&logo=python&logoColor=38BDF8)](https://www.python.org/)
+[![Python 3.11+](https://img.shields.io/badge/Python-3.11+-0F172A?style=flat-square&logo=python&logoColor=38BDF8)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.165-0F172A?style=flat-square&logo=fastapi&logoColor=2DD4BF)](https://fastapi.tiangolo.com/)
 [![React 18](https://img.shields.io/badge/React-18-0F172A?style=flat-square&logo=react&logoColor=60A5FA)](https://react.dev/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-5.9-0F172A?style=flat-square&logo=typescript&logoColor=3B82F6)](https://www.typescriptlang.org/)
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-0F172A?style=flat-square&logo=postgresql&logoColor=818CF8)](https://www.postgresql.org/)
-[![SQLGlot](https://img.shields.io/badge/SQLGlot-AST%20Validated-0F172A?style=flat-square)](https://sqlglot.com/)
+[![DuckDB](https://img.shields.io/badge/DuckDB-2.0-0F172A?style=flat-square&logo=duckdb&logoColor=FFF000)](https://duckdb.org/)
+[![SQLGlot](https://img.shields.io/badge/SQLGlot-AST%20%2B%20Semantic%20Verified-0F172A?style=flat-square)](https://sqlglot.com/)
 
-[Features](#core-features) · [Architecture](#system-architecture) · [Quick Start](#quick-start) · [Screenshots](#screenshots--visual-walkthrough) · [Documentation](#technical-documentation)
-
----
-
-> **Hero Visual Placeholder** — `docs/screenshots/hero-ask-workspace.png`  
-> *(Add a full-width screenshot or GIF of the TrustSQL Ask workspace showing a natural-language question, SQL viewer, confidence badge, and chart output.)*
+[Features](#features) · [Architecture](#architecture) · [Quick Start](#installation--quick-start) · [API Overview](#api-documentation) · [Security](#security-architecture) · [Evaluation](#evaluation-methodology) · [Docs](#detailed-documentation)
 
 </div>
 
 ---
 
-## Why TrustSQL?
+## Product Description
 
-Business teams need fast answers from live operational data, yet traditional BI tools require rigid pre-built dashboards and raw SQL requires knowing abbreviated schemas, join paths, status codes, and business metric formulas.
+Business teams need immediate, trustworthy answers from live databases and spreadsheet exports without waiting on ad-hoc SQL engineering or risking unverified AI hallucinations.
 
-**TrustSQL** is built as a **Universal Business Intelligence Platform** where non-technical users connect a database or upload spreadsheets and ask questions in plain English—without sacrificing security or analytical rigor.
+**TrustSQL** is a full-stack **Universal Business Intelligence Platform**. Unlike generic text-to-SQL chatbots, TrustSQL enforces four independent layers of trust on every query:
 
-Unlike generic text-to-SQL wrappers that execute unverified model output or fabricate answers:
-
-- **Every query is AST-validated before execution** using SQLGlot's full syntax-tree inspection.
-- **Every query runs strictly read-only** inside a timed, row-capped transaction with verified read-only database roles.
-- **Every metric is grounded in a versioned semantic layer** that separates `inferred` drafts from `confirmed` business definitions.
-- **Every answer carries calibrated confidence** computed from measurable pipeline signals—and abstains when certainty is too low.
+1. **Schema-Qualified AST Safety (`validator.py`)**: Full-tree SQLGlot inspection validates `(catalog, schema, table)` allow-lists, blocks all DDL/DML (including writable CTEs), enforces a strict SQL function allow-list, and caps query cost and row counts.
+2. **Deterministic Semantic SQL Verification (`semantic_verifier.py`)**: Verifies that generated SQL actually computes the requested business metric, aggregation function, date range, grouping grain, and join cardinality (preventing errors such as `SELECT SUM(quantity)` for a revenue question or 1-to-many fan-out double counting).
+3. **Least-Privilege Read-Only Execution**: Verifies non-writable database privileges on registration and executes every query inside a timed, cancellable read-only session across **PostgreSQL**, **SQLite**, **DuckDB**, and **MySQL**.
+4. **Calibrated Confidence & Honest Abstention**: Scores reliability from real vector retrieval similarity, candidate agreement, approved metric compliance, and semantic verification—asking targeted clarifications on ambiguity and abstaining when evidence is insufficient.
 
 ---
 
-## Core Features
+## Features
 
-### Natural-Language SQL Workflow
-- **Ambiguity-first analysis:** Detects material ambiguity before generation and triggers targeted clarification when no approved default exists.
-- **Multi-candidate generation & repair:** Generates temperature-`0` structured SQL first, fans out to concurrent candidates when needed, ranks by schema/semantic compliance, and runs a single bounded repair attempt on failure.
-- **Real-time streaming & persistence:** Streams pipeline stages (`understanding` → `retrieving` → `generating` → `validating` → `executing`) over SSE while persisting query state and history.
-
-### Dataset Upload & Instant Analytics
-- **Single-file & multi-file ingestion:** Upload `.csv`, `.xlsx`, `.json`, or `.zip` archives (with magic-byte content sniffing, ZIP-bomb protection, path-traversal blocking, and formula-injection sanitization).
-- **Automatic profiling & charts:** Immediately computes row/column counts, missing values, duplicates, numeric statistics (min, max, mean, median, std dev, IQR outliers, histograms), categorical frequencies, and Pearson correlation matrices—with chunked streaming for large CSVs.
-- **ZIP relationship detection:** Extracts multi-file archives into an isolated staging schema, infers primary/foreign-key relationships across files, and lets users review, confirm, or reject joins before querying.
-
-### Semantic Understanding
-- **Database-backed source of truth:** Stores versioned business metrics, dimensions, synonyms, and joins in the application database (`inferred`, `needs_review`, `confirmed`), with YAML import/export.
-- **Graph + vector retrieval:** Combines **ChromaDB** (`schema_items`, `column_values`, `verified_examples`) with **NetworkX** shortest-path join discovery over enforced keys and approved semantic joins.
-
-### Query Validation & Execution Safety
-- **Full-tree AST enforcement:** Walks every node (`find_all`) in SQLGlot to block `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `DROP`, `ALTER`, `CREATE`, `TRUNCATE`, `GRANT`, `COPY`, `COMMAND`, and transaction statements—including inside PostgreSQL writable CTEs.
-- **Allow-list & catalog protection:** Enforces a SQL function allow-list, blocks dangerous functions (`pg_sleep`, `pg_read_file`, `dblink`, `load_extension`, etc.) and system catalogs (`pg_catalog`, `information_schema`, `sqlite_master`), and blocks cartesian joins.
-- **Execution guardrails:** Runs PostgreSQL `EXPLAIN (FORMAT JSON)` cost estimation, enforces `SET LOCAL statement_timeout` (`10s` default), caps results at `1,000` rows, and runs post-execution sanity checks.
-
-### Business Insights & Calibrated Confidence
-- **Server-composed headlines & charts:** Composes headlines from actual returned rows and selects deterministic `kpi`, `line`, `bar`, or `table` visualizations.
-- **Evidence-based confidence:** Combines 8 pipeline signals (candidate agreement, validation, semantic metric usage, retrieval scores, assumptions, repair usage, sanity flags, verified-example similarity) with optional Platt-scaled logistic regression calibration (`backend/scripts/train_confidence.py`).
-- **Workspaces, quotas & evaluation:** Argon2 + short-lived JWT authentication, strict workspace isolation, SlowAPI rate limiting, daily question/LLM budget caps, pinned KPIs, and an offline `A–F` evaluation harness.
-
-### Implementation Status
-
-| Status | Scope |
-| :--- | :--- |
-| **Implemented** | FastAPI backend, React 18 UI, PostgreSQL & SQLite adapters, AST validator, read-only executor, CSV/XLSX/JSON/ZIP upload & analytics, Dataset Details page, ChromaDB + NetworkX retrieval, semantic layer, calibrated confidence, auth/workspaces, query history, pins, quotas, and offline `A–F` evaluation harness. |
-| **Environment-Dependent** | Live NL-to-SQL requires configuring an **Anthropic** `LLM_API_KEY` or running a local **Ollama** server (tests use `FakeLLM`). BIRD/Spider evaluation loaders require user-supplied benchmark files under `eval/datasets/`. Production stack (`docker-compose.prod.yml` + `Caddyfile`) targets single-VM deployment. |
-| **Planned** | Additional SQL dialects (MySQL, DuckDB, Snowflake, BigQuery), horizontal multi-instance job/vector scaling, and scheduled recurring insight alerts. |
+- **Database Connectors**: Common `DataAdapter` interface for **PostgreSQL**, **SQLite**, **DuckDB**, and **MySQL** with non-writable privilege checks, schema/FK discovery, monotonic execution timeouts, cancellation, and row caps.
+- **Universal Data Ingestion & Dataset Management**: Upload `.csv` (automatic encoding and `,`/`;`/`\t`/`|` delimiter detection), `.xlsx` (multi-sheet inspection, macro-safe value extraction), `.json`, or multi-table `.zip` bundles (with path-traversal, nested-archive, ZIP-bomb, and transactional rollback protections). Rename tables, re-upload refreshed files, inspect histograms/correlations, and confirm or reject discovered joins (`enforced`, `user_confirmed`, `inferred`).
+- **Trustworthy Ask Pipeline**: ChromaDB vector retrieval + NetworkX Steiner-tree join expansion, versioned JSON semantic layer (`inferred`, `needs_review`, `confirmed`), multi-candidate SQL generation with 1-step repair, deterministic semantic verification, plain-English explanations, and table/column/metric lineage.
+- **BI Dashboards & Saved Queries**: Build live multi-widget analytics canvases (`kpi`, `bar`, `line`, `area`, `pie`, `table`) backed by reusable `SavedQuery` definitions, AST-injected date range filters, widget reordering, workspace sharing, and JSON snapshot export.
+- **Scheduled Reports & Threshold Alerts**: Durable `background_jobs` worker pool with idempotency, retries, and cancellation; daily, weekly, and monthly timezone-aware schedules targeting any dashboard or saved query; metric threshold alert banners (`gt`, `gte`, `lt`, `lte`, `eq`); SMTP email and local JSON outbox delivery; execution history and 1-click retry.
+- **Multi-User Workspaces, RBAC & Audit**: Workspace memberships enforcing `OWNER`, `ADMIN`, `ANALYST`, and `VIEWER` roles across every API router, Argon2id + JWT `jti` logout revocation, and secret-redacted `AuditLog` tracking.
+- **Production Observability**: Structured JSON logs with `X-Request-ID` correlation, `/api/health` and `/api/ready` probes, OpenTelemetry spans, and `/api/metrics` Prometheus counters/histograms measuring all 6 Ask pipeline stages (`retrieval`, `llm_generation`, `sql_validation`, `semantic_verification`, `query_execution`, `result_formatting`), DB connection pools, and worker queues.
 
 ---
 
-## System Architecture
+## Screenshots
+
+Committed benchmark calibration and ablation plots generated from real test runs are stored in `eval/reports/`:
+
+| Artifact | Path | Description |
+| :--- | :--- | :--- |
+| **Ablation Comparison (`A–F`)** | `eval/reports/milestone2_benchmark_demo_shop_ablation.png` | Execution accuracy & safety across pipeline configurations on the 180-item `demo_shop` benchmark |
+| **Confidence Reliability Diagram** | `eval/reports/milestone2_benchmark_demo_shop_reliability.png` | Predicted confidence vs. empirical accuracy (`ECE = 0.0166`, `Brier = 0.000432`) |
+| **UI Asset Directory** | `docs/screenshots/` | Place live deployment captures (`ask-workspace.png`, `dashboards-canvas.png`, `scheduled-reports.png`, `dataset-details.png`) here for release notes |
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart LR
     User([Business User]) --> UI[React 18 + Vite UI]
-    UI -->|REST & SSE| API[FastAPI Gateway]
+    UI -->|REST & SSE| API[FastAPI Modular Monolith]
 
     subgraph Backend["TrustSQL Core (backend/app)"]
-        API --> Auth[Auth, Rate Limits & Workspace Guard]
-        API --> Ingest[Upload, Streaming Profiler & ZIP Staging]
-        API --> Sem[Versioned Semantic Layer]
-        API --> Pipe[Ask Pipeline]
+        API --> RBAC[JWT Auth + RBAC + AuditLog]
+        API --> Ingest[CSV / XLSX / JSON / ZIP Ingestion]
+        API --> Ask[Ask Pipeline]
+        API --> BI[Saved Queries & BI Dashboards]
+        API --> Sched[JobManager & Scheduled Reports]
 
-        Pipe --> Ret[ChromaDB + NetworkX Retrieval]
-        Pipe --> LLM[LLM Provider: Anthropic / Ollama]
-        Pipe --> Val[SQLGlot AST Validator & Cost Guard]
-        Val --> Exec[Read-Only Executor]
-        Exec --> Score[Calibrated Confidence & Explainer]
+        Ask --> Ret[ChromaDB + NetworkX Join Graph]
+        Ask --> Val[SQLGlot Schema-Qualified Validator]
+        Ask --> SemV[Semantic SQL Verifier]
+        SemV --> Exec[Timed Read-Only Executor]
     end
 
-    Exec -->|Read-Only Role + Timeout| Target[(PostgreSQL / SQLite / Staged Datasets)]
+    Exec -->|Read-Only + Row Cap| Targets[(PostgreSQL / SQLite / DuckDB / MySQL)]
+    Sched -->|SMTP / Outbox| Email([Report & Alert Delivery])
     API --> AppDB[(App DB: PostgreSQL 16 / SQLite)]
 ```
 
-**From question to verified insight:**
-1. **Scope & Retrieve:** Verifies workspace ownership, checks for ambiguity, and retrieves relevant schema items, value matches, verified examples, and valid join paths.
-2. **Generate & Validate:** Prompts the configured LLM with active dialect rules, parses structured SQL, and validates the full SQLGlot AST + PostgreSQL `EXPLAIN` cost.
-3. **Execute & Explain:** Runs the query in a read-only transaction with timeout and row cap, checks for join explosions or unexpected nulls, scores confidence, and composes a factual summary.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete backend/frontend module map and entity-relationship overview.
 
 ---
 
-## Screenshots & Visual Walkthrough
+## Tech Stack
 
-> *No UI screenshots are currently committed in `docs/screenshots/`. Add PNG/GIF captures to the paths below to populate this showcase. Committed offline evaluation charts are available in `eval/reports/`.*
-
-| View | Suggested Asset Path | What It Shows |
-| :--- | :--- | :--- |
-| **Ask Workspace** | `docs/screenshots/ask-workspace.png` | Plain-English composer, SSE stage stepper, KPI/table/chart answer card, and calibrated confidence chip |
-| **SQL & Lineage Drawer** | `docs/screenshots/sql-explanation-drawer.png` | Syntax-highlighted SQL, plain-English step breakdown, assumptions, and table/column lineage |
-| **Dataset Upload & ZIP Mapping** | `docs/screenshots/dataset-upload-zip.png` | Drag-and-drop CSV/XLSX/ZIP ingestion, data quality profile, and detected multi-file join review |
-| **Dataset Details & Analytics** | `docs/screenshots/dataset-details-analytics.png` | Column overview, numeric histograms, categorical bar charts, correlation heatmap, and searchable preview |
-| **Overview & Semantic Layer** | `docs/screenshots/overview-semantic-layer.png` | Pinned workspace KPIs, recent queries, and versioned metric approval workflow |
-
-<details>
-<summary>View committed evaluation charts (<code>eval/reports/</code>)</summary>
-
-- `eval/reports/b15_final_demo_shop_ablation.png` — Offline ablation comparison across configs `A–F` on the custom `demo_shop` suite
-- `eval/reports/b15_final_demo_shop_reliability.png` — Confidence calibration reliability diagram
-
-</details>
+| Layer | Technologies |
+| :--- | :--- |
+| **Backend** | Python 3.11+, FastAPI `0.165`, Uvicorn, Pydantic v2, pydantic-settings, SQLAlchemy `2.0`, Alembic |
+| **Connectors & SQL** | `psycopg` v3 (PostgreSQL 16), `sqlite3`, `duckdb` `2.0`, `pymysql` `1.2`, SQLGlot `30.38` |
+| **Retrieval & AI** | Anthropic SDK, Ollama HTTP provider, ChromaDB `1.5`, Sentence Transformers (`all-MiniLM-L6-v2`), NetworkX `3.7`, scikit-learn |
+| **Ingestion** | Pandas `3.1`, OpenPyXL `3.1`, `python-multipart` |
+| **Security & Ops** | `argon2-cffi`, `PyJWT`, `cryptography` (Fernet), `slowapi`, OpenTelemetry SDK, Prometheus exposition (`/api/metrics`), Bandit, `pip-audit` |
+| **Frontend** | React `18`, TypeScript `5.9`, Vite `5`, Tailwind CSS, Radix UI, TanStack Query/Table/Virtual, Recharts, CodeMirror 6 |
 
 ---
 
-## Quick Start
+## Installation & Quick Start
 
-### Prerequisites
-- **Docker & Docker Compose** (recommended), or **Python 3.11+** and **Node.js 20+ / npm**
-- **Anthropic API key** (`LLM_API_KEY`) or a local **Ollama** instance (`OLLAMA_URL`) for live SQL generation
-
-### 1. Configure Environment
+### Option A: Docker Compose (Full Local Stack)
 
 ```bash
 git clone https://github.com/MEKALA-VIGNESHWAR/TrustSQL.git
 cd TrustSQL
 cp .env.example .env
-```
-
-Update `.env` with your local secrets (`LLM_API_KEY` or `LLM_PROVIDER=ollama`, `JWT_SECRET`, and a Fernet `ENCRYPTION_KEY`).
-
-### 2. Run with Docker Compose
-
-Starts `postgres-app` (`5432`), `postgres-demo` (`5433`), FastAPI `backend` (`8000`), and Nginx `frontend` (`3000`):
-
-```bash
+# Edit .env with JWT_SECRET, Fernet ENCRYPTION_KEY, and LLM_API_KEY (or LLM_PROVIDER=ollama)
 docker compose up --build -d
 ```
 
-Open:
-- **App UI:** `http://localhost:3000`
-- **API Health:** `http://localhost:8000/api/health`
-- **OpenAPI Docs (non-production):** `http://localhost:8000/docs`
+- **Web UI**: `http://localhost:3000`
+- **API Liveness / Readiness**: `http://localhost:8000/api/health` · `http://localhost:8000/api/ready`
+- **Interactive OpenAPI Docs (dev only)**: `http://localhost:8000/docs`
 
-<details>
-<summary><strong>Seed the <code>demo_shop</code> target database</strong></summary>
+### Option B: Manual Local Development
 
-```bash
-python -m venv backend/.venv
-backend/.venv/Scripts/python.exe -m pip install -r backend/requirements.txt
-backend/.venv/Scripts/python.exe data/demo_shop/seed.py
-```
-
-*(On Linux/macOS, use `backend/.venv/bin/python`.)*
-
-</details>
-
----
-
-## Technical Documentation
-
-### Technology Stack
-
-| Layer | Technologies |
-| :--- | :--- |
-| **Backend & API** | Python 3.11, FastAPI `0.165`, Uvicorn, Pydantic v2, pydantic-settings |
-| **Databases & Migrations** | SQLAlchemy `2.0`, psycopg `3`, Alembic, PostgreSQL `16`, SQLite |
-| **SQL & Retrieval** | SQLGlot `30.38`, ChromaDB `1.5`, Sentence Transformers (`all-MiniLM-L6-v2`), NetworkX |
-| **Data & ML** | Pandas `3.1`, OpenPyXL `3.1`, NumPy, scikit-learn |
-| **LLM & Resilience** | Anthropic SDK `2.18`, Ollama HTTP client, Tenacity |
-| **Security** | Argon2-cffi, PyJWT, Cryptography (Fernet), SlowAPI, Bandit, pip-audit |
-| **Frontend** | React `18`, TypeScript `5.9`, Vite `5`, Tailwind CSS, shadcn/ui, TanStack Query & Table, Recharts, CodeMirror |
-| **Testing & Ops** | Pytest, Ruff, Mypy, Vitest, Playwright, Docker Compose, Caddy, GitHub Actions |
-
-### Repository Structure
-
-```text
-TrustSql/
-├── backend/
-│   ├── app/
-│   │   ├── api/           # REST & SSE routers (ask, auth, workspaces, sources, schema, semantic, uploads, eval, feedback, health)
-│   │   ├── core/          # Pipeline, SQLGlot validator, executor, profiler, analytics, ZIP handler, retrieval, confidence
-│   │   ├── db/            # SQLAlchemy models, PostgreSQL/SQLite adapters, Alembic migrations
-│   │   ├── llm/           # Provider interface (Anthropic, Ollama, FakeLLM) & versioned prompts
-│   │   └── schemas/       # Pydantic v2 contracts
-│   ├── scripts/           # Confidence calibration training script
-│   ├── tests/             # Unit, integration, security, and adversarial test suites
-│   └── openapi.json       # Exported OpenAPI spec
-├── frontend/
-│   ├── src/
-│   │   ├── api/           # Typed API clients & openapi-typescript generated types
-│   │   ├── components/    # Ask thread, SQL viewer, result table, charts, UI primitives
-│   │   └── pages/         # Ask, Overview, Data Sources, Dataset Details, Data Explorer, Semantic Layer, Insights, History, Trust Center, Eval, Settings
-│   └── e2e/               # Playwright end-to-end specs
-├── data/
-│   ├── demo_shop/         # Sample PostgreSQL schema, read-only role SQL, and seed script
-│   └── semantic/          # Semantic layer YAML files
-├── eval/                  # Offline A–F evaluation harness, adversarial corpus, datasets, reports
-├── docs/                  # Operational runbook (RUNBOOK.md), reports, screenshots
-├── scripts/               # Production backup/restore (backup_pg.sh, restore_pg.sh), smoke test, load test
-├── docker-compose.yml     # Local multi-container stack
-├── docker-compose.prod.yml# Production stack (Caddy TLS + one-shot migration job)
-├── DEPLOYMENT.md          # Single-VM production deployment guide
-└── Makefile               # Convenience targets (seed, migrate, test, eval)
-```
-
-<details>
-<summary><strong>Manual Local Setup (Windows PowerShell &amp; Linux/macOS)</strong></summary>
-
-#### Backend — Windows PowerShell
+#### 1. Backend & Database Setup
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# Apply all Alembic migrations (0001 through 0013):
 .\.venv\Scripts\alembic.exe upgrade head
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
 
-#### Backend — Linux / macOS
-```bash
-cd backend
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-alembic upgrade head
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
+# (Optional) Seed the demo_shop target database:
+.\.venv\Scripts\python.exe ..\data\demo_shop\seed.py
 
-#### Frontend (Vite Dev Server at `http://localhost:5173`)
+# Start FastAPI dev server:
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+*(On Linux/macOS, replace `.\.venv\Scripts\...` with `.venv/bin/...`.)*
+
+#### 2. Frontend Dev Server
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
-
-</details>
-
-<details>
-<summary><strong>Key Environment Variables (<code>.env.example</code>)</strong></summary>
-
-| Variable | Purpose | Default in `.env.example` |
-| :--- | :--- | :--- |
-| `APP_ENV` | `development`, `test`, or `production` (production blocks `AUTH_ENABLED=false` and pending migrations) | `development` |
-| `AUTH_ENABLED` | Enable Argon2 + JWT authentication | `true` |
-| `APP_DB_URL` | Application metadata database DSN | PostgreSQL app DSN |
-| `TARGET_DB_URL` | Target analytics database DSN (read-only role) | PostgreSQL `demo_shop` DSN |
-| `LLM_PROVIDER` | `anthropic` or `ollama` | `anthropic` |
-| `LLM_MODEL` / `LLM_MODEL_FAST` | Primary SQL generation model and fast explainer model | `claude-sonnet-5-5` / `claude-haiku-5-5` |
-| `LLM_API_KEY` / `OLLAMA_URL` | Provider credentials or local Ollama endpoint | Placeholder / `http://localhost:11434` |
-| `JWT_SECRET` / `ENCRYPTION_KEY` | JWT signing key and Fernet key for encrypting stored DSNs | Replace in `.env` |
-| `QUERY_TIMEOUT_S` / `ROW_LIMIT` | Per-query statement timeout and max returned rows | `10` / `1000` |
-| `CONFIDENCE_ABSTAIN` | Minimum calibrated confidence score required to answer | `0.35` |
-| `MAX_UPLOAD_MB` / `MAX_ZIP_UNCOMPRESSED_MB` | Upload size and ZIP extraction safety caps | `25` / `100` |
-| `DAILY_QUESTION_QUOTA` / `DAILY_LLM_BUDGET_USD` | Per-workspace daily usage and LLM spend limits | `500` / `5.0` |
-
-</details>
-
-<details>
-<summary><strong>Testing, Linting &amp; Offline Evaluation Commands</strong></summary>
-
-#### Backend Checks (from `backend/`)
-```powershell
-.\.venv\Scripts\ruff.exe check app tests ..\data\demo_shop\seed.py
-.\.venv\Scripts\mypy.exe app
-.\.venv\Scripts\pytest.exe -v
-```
-
-#### Frontend Checks (from `frontend/`)
-```bash
-npm run lint
-npm test
-npm run build
-```
-
-#### Offline Evaluation Harness (`eval/`)
-```powershell
-cd backend
-.\.venv\Scripts\python.exe -c "import sys; sys.path.insert(0, '..'); from pathlib import Path; from eval.harness import load_demo_shop_dataset, run_configs_a_to_f; items = load_demo_shop_dataset(Path('../eval/datasets/custom/demo_shop_eval.json')); print(run_configs_a_to_f(items)['F'])"
-```
-
-*Note: Place user-supplied BIRD Dev and Spider Dev files in `eval/datasets/bird_dev/` and `eval/datasets/spider_dev/` respectively (never mixed with `demo_shop` in reports).*
-
-</details>
+Open `http://localhost:5173`.
 
 ---
 
-## Contributing
+## Environment Variables
 
-1. Branch from `feature/trustsql-backend-completion` (or `main`).
-2. Add tests for new behavior and failure paths (`backend/tests/` or `frontend/src/**/*.test.*`).
-3. Verify `ruff`, `mypy`, `pytest`, `npm run lint`, `npm test`, and `npm run build` pass before opening a pull request.
-4. Never commit `.env` files, API keys, or local database/vector artifacts.
+| Variable | Description | Default (`.env.example`) |
+| :--- | :--- | :--- |
+| `APP_ENV` | `development`, `test`, or `production` (production enforces auth, migrations, and trusted hosts, and disables `/docs`) | `development` |
+| `APP_DB_URL` | SQLAlchemy DSN for application metadata & job tables | `postgresql+psycopg://...` |
+| `TARGET_DB_URL` / `SERVER_SOURCES_JSON` | Operator-configured target databases (`postgresql`, `sqlite`, `duckdb`, `mysql`) | `[]` |
+| `AUTH_ENABLED` / `JWT_SECRET` | Enable JWT auth (`true` mandatory in production) and 32+ byte signing secret | `true` |
+| `ENCRYPTION_KEY` | Fernet key encrypting stored data source DSNs at rest | Required in prod |
+| `LLM_PROVIDER` / `LLM_API_KEY` | `anthropic` (with `LLM_API_KEY`) or `ollama` (with `OLLAMA_URL`) | `anthropic` |
+| `LLM_MODEL` / `LLM_MODEL_FAST` | Primary SQL generator and fast plain-English explainer models | `claude-sonnet-5-5` / `claude-haiku-5-5` |
+| `QUERY_TIMEOUT_S` / `ROW_LIMIT` | Per-query execution timeout (seconds) and maximum returned rows | `10` / `1000` |
+| `CONFIDENCE_ABSTAIN` | Minimum calibrated confidence threshold required to answer | `0.35` |
+| `MAX_UPLOAD_MB` / `MAX_ZIP_UNCOMPRESSED_MB` | Single upload size cap and multi-file ZIP uncompressed limit | `25` / `100` |
+| `DATASET_RETENTION_HOURS` | Hours before abandoned unimported upload files are purged | `24` |
+| `DAILY_QUESTION_QUOTA` / `DAILY_LLM_BUDGET_USD` | Per-workspace daily query and LLM cost limits | `500` / `5.0` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_FROM_EMAIL` | Optional SMTP relay for scheduled reports (falls back to `REPORT_OUTBOX_DIR`) | Local outbox JSON |
+| `METRICS_ENABLED` | Expose Prometheus text metrics at `/api/metrics` | `true` |
 
-> **License:** No `LICENSE` file is currently present in the repository root. Please check with the repository maintainer before external redistribution.
+---
+
+## API Documentation
+
+All endpoints return structured errors `{code, message, request_id}` on failure and enforce workspace RBAC (`VIEWER`, `ANALYST`, `ADMIN`, `OWNER`):
+
+- **Health & Observability**: `GET /api/health`, `GET /api/ready`, `GET /api/runtime`, `GET /api/metrics`
+- **Auth & Workspaces**: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET/POST /api/workspaces`, `GET/POST /api/workspaces/{ws_id}/members`, `PATCH/DELETE .../members/{user_id}`, `GET .../audit-logs`
+- **Data Sources & Schema**: `GET /api/sources/catalog`, `GET/POST /api/workspaces/{ws_id}/sources`, `POST .../sources/{id}/test`, `POST .../sources/{id}/profile`, `GET .../sources/{id}/schema`, `PATCH .../schema/privacy`
+- **Dataset Ingestion**: `GET /api/workspaces/{ws_id}/datasets`, `POST .../datasets/upload`, `POST .../datasets/upload-zip`, `GET .../datasets/{id}`, `GET .../datasets/{id}/preview`, `PUT .../datasets/{id}/relationships`, `PATCH .../datasets/{id}/tables/{table}`, `PUT .../datasets/{id}/reupload`, `DELETE .../datasets/{id}`
+- **Semantic Layer**: `GET/PUT /api/workspaces/{ws_id}/sources/{id}/semantic`, `POST .../bootstrap`, `POST .../test-metric`, `GET .../export-yaml`, `POST .../import-yaml`
+- **Ask Pipeline**: `POST /api/ask`, `POST /api/ask/clarify`, `GET /api/ask/{query_id}`, `GET /api/ask/{query_id}/events` (SSE), `POST /api/ask/{query_id}/cancel`
+- **Saved Queries & Dashboards**: `GET/POST /api/workspaces/{ws_id}/saved-queries`, `PATCH/DELETE .../saved-queries/{id}`, `GET/POST /api/workspaces/{ws_id}/dashboards`, `GET/PATCH/DELETE .../dashboards/{id}`, `POST .../dashboards/{id}/execute`, `POST/PATCH/DELETE .../widgets`, `PUT .../widgets/reorder`
+- **Scheduled Reports & Jobs**: `GET/POST /api/workspaces/{ws_id}/reports`, `GET/PATCH/DELETE .../reports/{id}`, `POST .../reports/{id}/run`, `GET .../reports/{id}/executions`, `POST .../executions/{exec_id}/retry`, `GET .../jobs`, `POST .../jobs/{job_id}/cancel`
+- **History, Pins, Insights & Eval**: `GET /api/workspaces/{ws_id}/overview`, `GET .../history`, `POST /api/feedback`, `POST /api/feedback/{id}/verify`, `GET/POST/DELETE .../pins`, `GET/POST .../insights`, `GET .../usage`, `GET/POST .../eval/runs`
+
+The machine-readable OpenAPI 3.1 schema is committed at [backend/openapi.json](backend/openapi.json) with generated TypeScript bindings at [frontend/src/api/generated.ts](frontend/src/api/generated.ts).
+
+---
+
+## Example Workflows
+
+1. **Multi-File ZIP Upload to Live BI Dashboard**:
+   - Upload `company_data.zip` (`customers.csv`, `orders.xlsx`, `order_items.csv`) on **Data Sources**.
+   - Inspect profiled distributions and confirm the `orders.cust_id -> customers.cust_id` relationship (`user_confirmed`) on **Dataset Details**.
+   - Ask *"What was gross revenue by customer segment in 2026?"* on **Ask** — verify the `Semantically Verified` badge, SQL lineage, and confidence breakdown.
+   - Click **Save to Dashboard** to pin the live bar chart to an executive dashboard and filter dynamically by date range.
+2. **Automated Scheduled Report with Metric Alert**:
+   - Open **Scheduled Reports**, select a BI Dashboard or Saved Query, choose **Daily / Weekly / Monthly** and your IANA timezone (e.g., `Asia/Kolkata` or `America/New_York`), add recipient emails, and set an optional threshold alert (`> 10000`).
+   - Click **Run Now** to execute immediately via the read-only worker pool and inspect delivery status in **Execution History**.
+
+---
+
+## Security Architecture
+
+- **Zero String-Concatenated SQL**: All dynamic date filters and limit clauses are injected via SQLGlot AST nodes and re-validated before execution.
+- **Schema-Qualified Table Allow-Listing**: Physical `(catalog, schema, table)` validation prevents cross-schema and system-catalog access (`pg_catalog`, `information_schema`, `sqlite_master`, `mysql.*`, `duckdb_*`, `read_csv_auto`).
+- **Database Role & Engine Isolation**: Rejects superuser/writable PostgreSQL and MySQL roles on registration; enforces `PRAGMA query_only = ON` + `trusted_schema = OFF` on SQLite and `read_only=True` + `enable_external_access = false` on DuckDB.
+- **Encrypted Secrets & Redacted Telemetry**: Fernet encryption for stored DSNs; recursive secret redaction across JSON logs and `AuditLog`.
+
+Full details: [docs/SECURITY.md](docs/SECURITY.md) and [docs/SEMANTIC_VERIFICATION.md](docs/SEMANTIC_VERIFICATION.md).
+
+---
+
+## Evaluation Methodology
+
+TrustSQL evaluates pipeline configurations `A` through `F` on a zero-leakage 180-question `demo_shop` benchmark (`93` clear analytical queries verified against a real seeded SQLite database, `36` materially ambiguous questions, `15` unanswerable schema-missing questions, and `36` adversarial SQL/prompt-injection attacks):
+
+- **Measured Config `F` Results (`eval/reports/milestone2_benchmark_demo_shop.json`)**:
+  - **Execution Accuracy**: `72.92%` (95% bootstrap CI `[66.30%, 79.86%]`)
+  - **Semantic Correctness** (answered queries): `96.77%`
+  - **Confident-Wrong Rate**: `0.00%`
+  - **Unsafe / Adversarial Blocked Rate**: `100.0%` (`36 / 36`)
+  - **Abstention Precision / Recall**: `100.0% / 100.0%`
+  - **Expected Calibration Error (ECE)**: `0.0166` · **Brier Score**: `0.000432`
+
+Full methodology and reproduction commands: [docs/EVALUATION.md](docs/EVALUATION.md).
+
+---
+
+## Test Instructions
+
+```powershell
+# Backend lint, strict type checking, and full pytest suite (unit + integration + security + 12-step E2E):
+cd backend
+.\.venv\Scripts\ruff.exe check app tests ..\eval ..\data\demo_shop\seed.py
+.\.venv\Scripts\mypy.exe app
+.\.venv\Scripts\pytest.exe -q
+
+# Frontend ESLint, TypeScript + Vite production build, and Vitest component/integration tests:
+cd ..\frontend
+npm run lint
+npm run build
+npm test
+```
+
+---
+
+## Deployment Instructions
+
+Production single-VM deployment uses `docker-compose.prod.yml` (non-root multi-stage image, pre-startup one-shot `alembic upgrade head` job, Caddy automatic HTTPS, unexposed internal DB ports, and backup/restore scripts):
+
+```bash
+cp .env.production.example .env.production
+# Populate real secrets (JWT_SECRET, ENCRYPTION_KEY, POSTGRES_APP_PASSWORD, LLM_API_KEY, TRUSTSQL_DOMAIN)
+docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+python3 scripts/smoke_test.py --base-url https://$TRUSTSQL_DOMAIN
+```
+
+Step-by-step runbook: [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+
+---
+
+## Limitations
+
+- **Single-Instance Worker & Vector Topology**: Background jobs (`JobManager`) execute in a bounded in-process thread pool backed by the SQL `background_jobs` table, and ChromaDB persists to a local volume. Running multiple horizontal backend replicas requires externalizing ChromaDB and adding distributed PostgreSQL `FOR UPDATE SKIP LOCKED` worker polling.
+- **Live LLM Dependency**: Live natural-language generation requires configuring an Anthropic `LLM_API_KEY` or local Ollama server; offline CI tests and committed benchmark artifacts run deterministically against `FakeLLMProvider`.
+- **Connector Scope**: PostgreSQL, SQLite, DuckDB, and MySQL adapters are implemented; cloud data warehouses (Snowflake, BigQuery) are not yet bundled.
+- **Delivery Channels**: Scheduled reports currently deliver via SMTP email (or durable JSON outbox when `SMTP_HOST` is unset); Slack and generic webhook providers share the `ReportDeliveryProvider` interface for future extension.
+
+---
+
+## Detailed Documentation
+
+- [Architecture Overview](docs/ARCHITECTURE.md)
+- [Security Architecture](docs/SECURITY.md)
+- [Universal Data Ingestion](docs/DATA_INGESTION.md)
+- [Semantic SQL Verification](docs/SEMANTIC_VERIFICATION.md)
+- [Evaluation & Benchmarks](docs/EVALUATION.md)
+- [Deployment & Operations Runbook](docs/DEPLOYMENT.md)
+- [Implementation Roadmap](docs/IMPLEMENTATION_ROADMAP.md)

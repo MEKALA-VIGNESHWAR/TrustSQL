@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   BarChart3,
+  CheckCircle2,
+  Edit3,
+  GitBranch,
   RefreshCw,
   Search,
+  Table2,
   Trash2,
+  Upload,
 } from "lucide-react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
@@ -17,13 +23,18 @@ import {
   YAxis,
 } from "recharts";
 import {
+  confirmZipRelationships,
   deleteDataset,
   getDatasetDetail,
   getDatasetPreview,
   refreshDatasetAnalytics,
+  renameDatasetTable,
+  reuploadDataset,
   type DatasetAnalytics,
   type DatasetDetailResponse,
   type DatasetPreviewResponse,
+  type DatasetTableProfile,
+  type DetectedRelationship,
 } from "@/api/uploads";
 import { PageContainer, PageHeading } from "@/components/PageContainer";
 import { ErrorState, LoadingState } from "@/components/States";
@@ -62,6 +73,15 @@ export function DatasetDetailsPage() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [previewLoading, setPreviewLoading] = useState(false);
+  const [activeTable, setActiveTable] = useState("");
+  const [tables, setTables] = useState<DatasetTableProfile[]>([]);
+  const [relationships, setRelationships] = useState<DetectedRelationship[]>([]);
+  const [renamingTable, setRenamingTable] = useState<string | null>(null);
+  const [renameValue, setRenameValue] = useState("");
+  const [savingRename, setSavingRename] = useState(false);
+  const [savingRels, setSavingRels] = useState(false);
+  const [reuploading, setReuploading] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const loadDetail = useCallback(async () => {
     if (!datasetId) return;
@@ -72,6 +92,19 @@ export function DatasetDetailsPage() {
       setDetail(data);
       setAnalytics(data.analytics);
       setPreview(data.preview);
+      const tbls = data.tables ?? [];
+      setTables(tbls);
+      if (tbls.length > 0) {
+        setActiveTable((prev) =>
+          prev && tbls.some((t) => t.name === prev) ? prev : tbls[0].name
+        );
+      }
+      setRelationships(
+        (data.relationships ?? []).map((r) => ({
+          ...r,
+          confirmed: r.confirmed ?? true,
+        }))
+      );
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load dataset.");
     } finally {
@@ -97,17 +130,88 @@ export function DatasetDetailsPage() {
     }
   };
 
-  const handlePreviewPage = async (nextPage: number, nextSearch: string) => {
+  const handlePreviewPage = async (
+    nextPage: number,
+    nextSearch: string,
+    targetTable = activeTable
+  ) => {
     if (!datasetId) return;
     setPreviewLoading(true);
     try {
-      const res = await getDatasetPreview(datasetId, nextSearch, nextPage, 25);
+      const res = await getDatasetPreview(
+        datasetId,
+        nextSearch,
+        nextPage,
+        25,
+        targetTable
+      );
       setPreview(res);
       setPage(nextPage);
     } catch (err) {
       notify(err instanceof Error ? err.message : "Failed to load preview.");
     } finally {
       setPreviewLoading(false);
+    }
+  };
+
+  const handleSelectTable = async (tblName: string) => {
+    setActiveTable(tblName);
+    await handlePreviewPage(1, search, tblName);
+  };
+
+  const handleRenameSubmit = async () => {
+    if (!datasetId || !renamingTable || !renameValue.trim()) return;
+    setSavingRename(true);
+    try {
+      const updated = await renameDatasetTable(
+        datasetId,
+        renamingTable,
+        renameValue.trim()
+      );
+      setDetail(updated);
+      setTables(updated.tables ?? []);
+      setRelationships(
+        (updated.relationships ?? []).map((r) => ({ ...r, confirmed: true }))
+      );
+      const nextTbl = updated.tables?.[0]?.name ?? "";
+      setActiveTable(nextTbl);
+      setRenamingTable(null);
+      setRenameValue("");
+      notify("Table renamed and schema refreshed.", "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Rename failed.");
+    } finally {
+      setSavingRename(false);
+    }
+  };
+
+  const handleSaveRelationships = async () => {
+    if (!datasetId) return;
+    setSavingRels(true);
+    try {
+      const saved = await confirmZipRelationships(datasetId, relationships);
+      setRelationships(saved.map((r) => ({ ...r, confirmed: true })));
+      notify("Confirmed relationships saved.", "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to update relationships.");
+    } finally {
+      setSavingRels(false);
+    }
+  };
+
+  const handleReuploadFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!datasetId || !file) return;
+    setReuploading(true);
+    try {
+      await reuploadDataset(datasetId, file);
+      await loadDetail();
+      notify(`Updated dataset with ${file.name}.`, "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Re-upload failed.");
+    } finally {
+      setReuploading(false);
     }
   };
 
@@ -151,16 +255,34 @@ export function DatasetDetailsPage() {
           <ArrowLeft className="h-4 w-4" aria-hidden="true" />
           <span>Back to Data Sources</span>
         </Button>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".csv,.xlsx,.json,.zip"
+            className="hidden"
+            onChange={(e) => void handleReuploadFile(e)}
+          />
           <Button
             variant="outline"
             size="sm"
-            disabled={refreshing}
-            onClick={() => void handleRefreshAnalytics()}
+            disabled={reuploading}
+            onClick={() => fileInputRef.current?.click()}
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
-            <span>{refreshing ? "Refreshing..." : "Refresh Analytics"}</span>
+            <Upload className="h-3.5 w-3.5" />
+            <span>{reuploading ? "Updating..." : "Re-upload Updated File"}</span>
           </Button>
+          {detail.dataset.file_type !== "zip" ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={refreshing}
+              onClick={() => void handleRefreshAnalytics()}
+            >
+              <RefreshCw className={cn("h-3.5 w-3.5", refreshing && "animate-spin")} />
+              <span>{refreshing ? "Refreshing..." : "Refresh Analytics"}</span>
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" onClick={() => void handleDelete()}>
             <Trash2 className="h-3.5 w-3.5 text-danger" />
             <span>Delete</span>
@@ -172,6 +294,219 @@ export function DatasetDetailsPage() {
         title={detail.dataset.original_filename}
         description={`Dataset ID: ${detail.dataset.id} · Status: ${detail.dataset.status}`}
       />
+
+      {detail.dataset.profile &&
+      ((detail.dataset.profile.warnings?.length ?? 0) > 0 ||
+        detail.dataset.profile.detected_encoding) ? (
+        <div className="mb-6 rounded-lg border border-border bg-surface p-4 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="flex items-center gap-2 text-small font-semibold text-text">
+              <AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />
+              <span>Ingestion Diagnostics &amp; Quality Checks</span>
+            </span>
+            <div className="flex items-center gap-2">
+              {detail.dataset.profile.detected_encoding ? (
+                <Badge variant="neutral">
+                  Encoding: {detail.dataset.profile.detected_encoding}
+                </Badge>
+              ) : null}
+              {detail.dataset.profile.detected_delimiter ? (
+                <Badge variant="neutral">
+                  Delimiter: &quot;{detail.dataset.profile.detected_delimiter}&quot;
+                </Badge>
+              ) : null}
+            </div>
+          </div>
+          {detail.dataset.profile.warnings &&
+          detail.dataset.profile.warnings.length > 0 ? (
+            <ul className="list-disc pl-5 text-caption text-text-muted space-y-1">
+              {detail.dataset.profile.warnings.map((w, i) => (
+                <li key={i}>{w}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
+
+      {tables.length > 0 ? (
+        <div className="mb-6 rounded-lg border border-border bg-surface p-5 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-h3 font-semibold text-text">
+              <Table2 className="h-4 w-4 text-primary" aria-hidden="true" />
+              <span>Staged Tables ({tables.length})</span>
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              {tables.map((t) => (
+                <Button
+                  key={t.name}
+                  size="sm"
+                  variant={activeTable === t.name ? "default" : "outline"}
+                  onClick={() => void handleSelectTable(t.name)}
+                >
+                  <span className="font-mono">{t.name}</span>
+                  <span className="ml-1.5 text-caption opacity-80">
+                    ({t.row_count.toLocaleString()})
+                  </span>
+                </Button>
+              ))}
+            </div>
+          </div>
+
+          {tables
+            .filter((t) => !activeTable || t.name === activeTable)
+            .map((tbl) => (
+              <div key={tbl.name} className="space-y-3 border-t border-border pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono text-small font-semibold text-text">
+                      {tbl.name}
+                    </span>
+                    <Badge variant="neutral">
+                      {tbl.row_count.toLocaleString()} rows
+                    </Badge>
+                    <Badge variant="neutral">{tbl.columns.length} columns</Badge>
+                  </div>
+                  {renamingTable === tbl.name ? (
+                    <div className="flex items-center gap-2">
+                      <Input
+                        aria-label="New table name"
+                        value={renameValue}
+                        onChange={(e) => setRenameValue(e.target.value)}
+                        placeholder="new_table_name"
+                        className="h-8 w-44 font-mono text-caption"
+                      />
+                      <Button
+                        size="sm"
+                        disabled={savingRename}
+                        onClick={() => void handleRenameSubmit()}
+                      >
+                        Save
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => {
+                          setRenamingTable(null);
+                          setRenameValue("");
+                        }}
+                      >
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setRenamingTable(tbl.name);
+                        setRenameValue(tbl.name);
+                      }}
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                      <span>Rename Table</span>
+                    </Button>
+                  )}
+                </div>
+
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-caption">
+                    <thead className="border-b border-border text-text-muted">
+                      <tr>
+                        <th className="py-1.5 pr-4">Column</th>
+                        <th className="py-1.5 pr-4">Type</th>
+                        <th className="py-1.5 pr-4">Role</th>
+                        <th className="py-1.5 pr-4">Null %</th>
+                        <th className="py-1.5 pr-4">Unique %</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-border">
+                      {tbl.columns.map((c) => (
+                        <tr key={c.name}>
+                          <td className="py-1.5 pr-4 font-mono text-text">{c.name}</td>
+                          <td className="py-1.5 pr-4 text-text-muted">{c.data_type}</td>
+                          <td className="py-1.5 pr-4 text-text-muted">
+                            {c.is_primary_key ? "primary_key" : c.column_role || "column"}
+                          </td>
+                          <td className="py-1.5 pr-4 tabular-nums text-text">
+                            {c.null_pct}%
+                          </td>
+                          <td className="py-1.5 pr-4 tabular-nums text-text">
+                            {c.unique_pct}%
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ))}
+        </div>
+      ) : null}
+
+      {relationships.length > 0 ? (
+        <div className="mb-6 rounded-lg border border-border bg-surface p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-h3 font-semibold text-text">
+              <GitBranch className="h-4 w-4 text-primary" aria-hidden="true" />
+              <span>Detected &amp; Confirmed Relationships</span>
+            </h2>
+            <Button
+              size="sm"
+              disabled={savingRels}
+              onClick={() => void handleSaveRelationships()}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              <span>{savingRels ? "Saving..." : "Save Relationships"}</span>
+            </Button>
+          </div>
+          <div className="space-y-2">
+            {relationships.map((rel, idx) => {
+              const originLabel =
+                rel.origin === "enforced"
+                  ? "Database-enforced"
+                  : rel.origin === "user_confirmed"
+                    ? "User-confirmed"
+                    : "Inferred";
+              const badgeVariant =
+                rel.origin === "enforced" || rel.origin === "user_confirmed"
+                  ? "success"
+                  : "warning";
+              return (
+                <label
+                  key={`${rel.from_table}.${rel.from_column}->${rel.to_table}.${rel.to_column}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-3 py-2 text-caption"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={rel.confirmed !== false}
+                      onChange={() =>
+                        setRelationships((prev) =>
+                          prev.map((item, i) =>
+                            i === idx
+                              ? { ...item, confirmed: item.confirmed === false }
+                              : item
+                          )
+                        )
+                      }
+                    />
+                    <span className="font-mono text-text">
+                      {rel.from_table}.{rel.from_column} &rarr; {rel.to_table}.
+                      {rel.to_column}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <Badge variant={badgeVariant}>{originLabel}</Badge>
+                    <span className="tabular-nums text-text-muted">
+                      {Math.round(rel.confidence * 100)}% overlap
+                    </span>
+                  </div>
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
 
       {analytics ? (
         <div className="space-y-6">

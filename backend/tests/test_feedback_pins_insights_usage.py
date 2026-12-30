@@ -229,6 +229,19 @@ def test_feedback_verification_history_pins_and_insights(tmp_path: Path) -> None
     )
     assert bad_pin.status_code == 400
 
+    # Cross-schema or unapproved table SQL cannot be pinned
+    cross_schema_pin = client.post(
+        "/api/pins",
+        json={
+            "workspace_id": ctx["ws_id"],
+            "source_id": ctx["src_id"],
+            "title": "Cross Schema Leak",
+            "sql": "SELECT * FROM other_tenant.ord_hdr",
+        },
+        headers=ha,
+    )
+    assert cross_schema_pin.status_code == 400
+
     # Deterministic insights with stored evidence SQL
     ins = client.post(
         f"/api/insights/generate?workspace_id={ctx['ws_id']}&source_id={ctx['src_id']}",

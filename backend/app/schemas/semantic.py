@@ -39,7 +39,7 @@ class SemanticRelationshipDef(BaseModel):
     from_column: str
     to_table: str
     to_column: str
-    origin: Literal["enforced", "inferred", "manual"] = "inferred"
+    origin: Literal["enforced", "user_confirmed", "inferred", "manual"] = "inferred"
     status: DefinitionStatus = "inferred"
 
 

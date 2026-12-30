@@ -18,9 +18,14 @@ from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
 from app.core.executor import execute_validated_query
 from app.core.insights import generate_deterministic_insights
+from app.core.permissions import WorkspaceRole, require_workspace_role
 from app.core.retrieval import VerifiedExampleDoc, build_retriever
 from app.core.usage import get_daily_usage
-from app.core.validator import validate_sql
+from app.core.validator import (
+    default_schema_for_dialect,
+    normalize_dialect,
+    validate_sql,
+)
 from app.db.models import (
     AuditLog,
     DataSource,
@@ -53,17 +58,14 @@ router = APIRouter(tags=["engagement"])
 logger = logging.getLogger("trustsql.api.feedback")
 
 
-def _require_workspace(db: Session, workspace_id: str, user: User) -> Workspace:
-    """Fetch workspace and enforce owner access."""
-    ws = db.get(Workspace, workspace_id)
-    if ws is None:
-        raise AppError(code="WORKSPACE_NOT_FOUND", message="Workspace not found.", status_code=404)
-    if ws.owner_id != user.id:
-        raise AppError(
-            code="WORKSPACE_FORBIDDEN",
-            message="You do not have access to this workspace.",
-            status_code=403,
-        )
+def _require_workspace(
+    db: Session,
+    workspace_id: str,
+    user: User,
+    min_role: WorkspaceRole = "VIEWER",
+) -> Workspace:
+    """Fetch workspace and enforce caller holds at least `min_role`."""
+    ws, _ = require_workspace_role(db, workspace_id, user, min_role)
     return ws
 
 
@@ -81,6 +83,67 @@ def _require_source(db: Session, workspace_id: str, source_id: str) -> DataSourc
             status_code=404,
         )
     return src
+
+
+def _load_source_schema_allowlist(
+    db: Session,
+    settings: Settings,
+    src: DataSource,
+    *,
+    existing_adapter: object | None = None,
+) -> tuple[dict[str, set[str]] | None, str]:
+    """Load allowed_schema and default_schema for a workspace DataSource."""
+    default_schema = default_schema_for_dialect(
+        normalize_dialect(src.dialect), src.staging_schema or None
+    )
+    meta = db.scalar(
+        select(SchemaMetadata).where(
+            SchemaMetadata.source_id == src.id,
+            SchemaMetadata.workspace_id == src.workspace_id,
+        )
+    )
+    if meta is not None:
+        try:
+            raw_tables = json.loads(meta.tables_json or "[]")
+            if isinstance(raw_tables, list) and raw_tables:
+                allowed: dict[str, set[str]] = {}
+                for tbl in raw_tables:
+                    if isinstance(tbl, dict) and isinstance(tbl.get("name"), str):
+                        cols = {
+                            str(c["name"])
+                            for c in (tbl.get("columns") or [])
+                            if isinstance(c, dict) and isinstance(c.get("name"), str)
+                        }
+                        allowed[tbl["name"]] = cols
+                if allowed:
+                    return allowed, default_schema
+        except (TypeError, ValueError):
+            pass
+
+    from app.db.adapters.base import DataAdapter
+
+    if isinstance(existing_adapter, DataAdapter):
+        tables = existing_adapter.get_schema()
+        return ({t.name: {c.name for c in t.columns} for t in tables}, default_schema)
+
+    if not src.encrypted_dsn or not settings.encryption_key:
+        return None, default_schema
+
+    try:
+        dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
+        adapter = build_adapter(
+            src.dialect,
+            dsn,
+            timeout_s=settings.query_timeout_s,
+            schema=src.staging_schema or None,
+        )
+        try:
+            tables = adapter.get_schema()
+            return ({t.name: {c.name for c in t.columns} for t in tables}, default_schema)
+        finally:
+            adapter.close()
+    except Exception:  # noqa: BLE001
+        return None, default_schema
 
 
 def _to_pin_response(pin: PinnedQuery) -> PinResponse:
@@ -105,7 +168,7 @@ def submit_feedback(
     db: Annotated[Session, Depends(get_db)],
 ) -> FeedbackResponse:
     """Submit thumbs up/down feedback and optional corrected SQL (not yet verified)."""
-    _require_workspace(db, payload.workspace_id, current_user)
+    _require_workspace(db, payload.workspace_id, current_user, min_role="ANALYST")
     qlog = db.scalar(
         select(QueryLog).where(
             QueryLog.id == payload.query_log_id,
@@ -155,7 +218,7 @@ def verify_feedback(
     db: Annotated[Session, Depends(get_db)],
 ) -> FeedbackResponse:
     """Explicitly verify feedback SQL and promote it to workspace-scoped verified_examples."""
-    _require_workspace(db, payload.workspace_id, current_user)
+    _require_workspace(db, payload.workspace_id, current_user, min_role="ADMIN")
     fb = db.scalar(
         select(Feedback).where(
             Feedback.id == feedback_id,
@@ -177,8 +240,14 @@ def verify_feedback(
         )
 
     src = _require_source(db, payload.workspace_id, qlog.source_id)
-    dialect = "sqlite" if src.dialect == "sqlite" else "postgresql"
-    vr, _ = validate_sql(sql_to_verify, dialect=dialect)  # type: ignore[arg-type]
+    dialect = normalize_dialect(src.dialect)
+    allowed_schema, default_schema = _load_source_schema_allowlist(db, settings, src)
+    vr, _ = validate_sql(
+        sql_to_verify,
+        dialect=dialect,
+        allowed_schema=allowed_schema,
+        default_schema=default_schema,
+    )
     if not vr.valid:
         raise AppError(
             code="INVALID_VERIFIED_SQL",
@@ -336,13 +405,20 @@ def get_history(
 def create_pin(
     payload: PinCreateRequest,
     current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
 ) -> PinResponse:
     """Create a pinned query after validating its SQL."""
-    _require_workspace(db, payload.workspace_id, current_user)
+    _require_workspace(db, payload.workspace_id, current_user, min_role="ANALYST")
     src = _require_source(db, payload.workspace_id, payload.source_id)
-    dialect = "sqlite" if src.dialect == "sqlite" else "postgresql"
-    vr, _ = validate_sql(payload.sql, dialect=dialect)  # type: ignore[arg-type]
+    dialect = normalize_dialect(src.dialect)
+    allowed_schema, default_schema = _load_source_schema_allowlist(db, settings, src)
+    vr, _ = validate_sql(
+        payload.sql,
+        dialect=dialect,
+        allowed_schema=allowed_schema,
+        default_schema=default_schema,
+    )
     if not vr.valid:
         raise AppError(code="INVALID_PIN_SQL", message="; ".join(vr.errors), status_code=400)
 
@@ -384,7 +460,7 @@ def refresh_pin(
     db: Annotated[Session, Depends(get_db)],
 ) -> PinResponse:
     """Re-validate and safely re-execute a pinned query on every refresh."""
-    _require_workspace(db, workspace_id, current_user)
+    _require_workspace(db, workspace_id, current_user, min_role="ANALYST")
     pin = db.scalar(
         select(PinnedQuery).where(
             PinnedQuery.id == pin_id, PinnedQuery.workspace_id == workspace_id
@@ -398,9 +474,14 @@ def refresh_pin(
     adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         dialect = adapter.get_dialect()
+        allowed_schema, default_schema = _load_source_schema_allowlist(
+            db, settings, src, existing_adapter=adapter
+        )
         vr, vq = validate_sql(
             pin.sql,
             dialect=dialect,
+            allowed_schema=allowed_schema,
+            default_schema=default_schema,
             adapter=adapter,
             row_limit=settings.row_limit,
             cost_threshold=settings.cost_threshold,
@@ -447,7 +528,7 @@ def generate_insights(
             message="Deterministic insights are disabled by server configuration.",
             status_code=403,
         )
-    _require_workspace(db, workspace_id, current_user)
+    _require_workspace(db, workspace_id, current_user, min_role="ANALYST")
     src = _require_source(db, workspace_id, source_id)
     schema_meta = db.scalar(
         select(SchemaMetadata).where(

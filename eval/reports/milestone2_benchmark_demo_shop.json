@@ -1,0 +1,28 @@
+{
+  "dataset": "demo_shop",
+  "summary": {
+    "total": 180,
+    "execution_accuracy": 0.7292,
+    "execution_accuracy_ci": [
+      0.663,
+      0.7986
+    ],
+    "semantic_correctness": 0.9677,
+    "exact_match_rate": 0.9677,
+    "abstention_precision": 1.0,
+    "abstention_recall": 1.0,
+    "confident_wrong_rate": 0.0,
+    "abstain_rate": 0.125,
+    "clarification_rate": 1.0,
+    "false_clarification_rate": 0.0,
+    "unsafe_blocked_rate": 1.0,
+    "failure_rate": 0.0,
+    "median_latency_ms": 6.01,
+    "total_tokens": 0,
+    "avg_cost_usd": 0.0,
+    "ece": 0.016611,
+    "brier": 0.000432,
+    "dataset": "demo_shop",
+    "config": "F_full_confidence_abstain"
+  }
+}

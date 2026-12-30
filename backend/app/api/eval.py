@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_current_user
 from app.config import Settings, get_settings
 from app.core.errors import AppError
+from app.core.permissions import WorkspaceRole, require_workspace_role
 from app.db.models import EvalResultRow, EvalRun, User, Workspace
 from app.db.session import get_db, get_session_factory
 from app.schemas.eval import EvalRunCreateRequest, EvalRunResponse
@@ -36,17 +37,14 @@ router = APIRouter(prefix="/eval", tags=["eval"])
 _EVAL_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="trustsql-eval")
 
 
-def _require_workspace(db: Session, workspace_id: str, user: User) -> Workspace:
-    """Fetch workspace and enforce caller ownership."""
-    ws = db.get(Workspace, workspace_id)
-    if ws is None:
-        raise AppError(code="WORKSPACE_NOT_FOUND", message="Workspace not found.", status_code=404)
-    if ws.owner_id != user.id:
-        raise AppError(
-            code="WORKSPACE_FORBIDDEN",
-            message="You do not have access to this workspace.",
-            status_code=403,
-        )
+def _require_workspace(
+    db: Session,
+    workspace_id: str,
+    user: User,
+    min_role: WorkspaceRole = "ADMIN",
+) -> Workspace:
+    """Fetch workspace and enforce caller holds at least `min_role`."""
+    ws, _ = require_workspace_role(db, workspace_id, user, min_role)
     return ws
 
 

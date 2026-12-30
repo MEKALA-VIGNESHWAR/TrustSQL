@@ -84,6 +84,17 @@ export interface AskResponse {
     version: string;
     approved: boolean;
   } | null;
+  chart_hint?: "kpi" | "line" | "bar" | "table";
+  semantic_verification?: {
+    verified: boolean;
+    score: number;
+    explanation: string;
+    issues?: Array<{
+      code: string;
+      severity: "error" | "warning";
+      message: string;
+    }>;
+  } | null;
   blocked_reason_class?: string | null;
   current_stage?: AskStageId;
   error_code?: string | null;

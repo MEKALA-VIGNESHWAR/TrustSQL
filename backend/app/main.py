@@ -16,10 +16,12 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.ask import router as ask_router
 from app.api.auth import router as auth_router
+from app.api.dashboards import router as dashboards_router
 from app.api.deps import limiter
 from app.api.eval import router as eval_router
 from app.api.feedback import router as feedback_router
 from app.api.health import router as health_router
+from app.api.reports import router as reports_router
 from app.api.schema import router as schema_router
 from app.api.semantic import router as semantic_router
 from app.api.sources import router as sources_router
@@ -28,8 +30,14 @@ from app.api.workspaces import router as workspaces_router
 from app.config import Settings, get_settings
 from app.core.embeddings import preload_embedder_async
 from app.core.errors import AppError
+from app.core.jobs import job_manager
 from app.core.logging import configure_logging, request_id_ctx
-from app.db.session import check_migrations_current
+from app.core.observability import (
+    ensure_tracing_configured,
+    metrics_registry,
+    trace_span,
+)
+from app.db.session import check_migrations_current, get_engine, get_session_factory
 from app.schemas.health import ErrorResponse
 
 logger = logging.getLogger("trustsql.api")
@@ -39,6 +47,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the FastAPI application."""
     cfg = settings or get_settings()
     configure_logging(cfg.log_level)
+    ensure_tracing_configured(cfg.app_name)
+    job_manager.configure_settings(cfg)
 
     is_prod = cfg.app_env == "production"
 
@@ -118,9 +128,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         token = request_id_ctx.set(req_id)
         start = time.perf_counter()
         try:
-            response = await call_next(request)
+            with trace_span(
+                "http.request",
+                {"http.method": request.method, "http.target": request.url.path, "request.id": req_id},
+            ):
+                response = await call_next(request)
             response.headers["X-Request-ID"] = req_id
             duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            metrics_registry.observe_http_request(
+                method=request.method,
+                path=request.url.path,
+                status_code=response.status_code,
+                duration_ms=duration_ms,
+            )
             logger.info(
                 "Request completed",
                 extra={
@@ -142,6 +162,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
         """Handle domain AppError with structured JSON and request_id."""
         req_id = _get_req_id(request)
+        metrics_registry.record_error(exc.code)
         logger.warning(
             "Application error: %s",
             exc.message,
@@ -236,11 +257,33 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @application.get("/api/metrics", include_in_schema=False)
         def prometheus_metrics() -> PlainTextResponse:
-            """Expose basic Prometheus metrics in text exposition format."""
-            body = (
-                "# HELP trustsql_up Service liveness indicator\n"
-                "# TYPE trustsql_up gauge\n"
-                "trustsql_up 1\n"
+            """Expose Prometheus metrics (HTTP, Ask stages, DB pool, and worker jobs)."""
+            pool_stats: dict[str, int] = {}
+            try:
+                pool: object = get_engine(cfg.app_db_url).pool
+                for attr, key in (
+                    ("size", "pool_size"),
+                    ("checkedin", "checked_in"),
+                    ("checkedout", "checked_out"),
+                    ("overflow", "overflow"),
+                ):
+                    fn = getattr(pool, attr, None)
+                    if callable(fn):
+                        pool_stats[key] = int(fn())
+            except Exception:  # noqa: BLE001
+                pool_stats = {}
+
+            worker_stats: dict[str, int] | None = None
+            try:
+                factory = get_session_factory(cfg.app_db_url)
+                with factory() as db:
+                    worker_stats = job_manager.get_worker_metrics(db)
+            except Exception:  # noqa: BLE001
+                worker_stats = None
+
+            body = metrics_registry.render_prometheus(
+                db_pool_stats=pool_stats or None,
+                worker_stats=worker_stats,
             )
             return PlainTextResponse(body, media_type="text/plain; version=0.0.4")
     application.include_router(auth_router, prefix="/api")
@@ -249,6 +292,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(schema_router, prefix="/api")
     application.include_router(semantic_router, prefix="/api")
     application.include_router(uploads_router, prefix="/api")
+    application.include_router(dashboards_router, prefix="/api")
+    application.include_router(reports_router, prefix="/api")
     return application
 
 

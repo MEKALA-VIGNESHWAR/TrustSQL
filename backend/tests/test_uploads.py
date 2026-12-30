@@ -374,3 +374,96 @@ def test_xlsx_imports_all_sheets_when_no_sheet_chosen(tmp_path: Path) -> None:
         prof = client.post(f"/api/workspaces/{ws_id}/sources/{src_id}/profile", json={}, headers=headers)
         assert prof.status_code == 200
         assert {t["name"] for t in prof.json()["tables"]} == {"summary", "sales"}
+
+
+def test_upload_filename_sanitization_and_row_limit_guard(tmp_path: Path) -> None:
+    """Sanitize path-traversal filenames and enforce per-file row limits."""
+    from app.core.uploads import parse_upload_dataframe, sanitize_filename
+
+    assert sanitize_filename("../../etc/passwd.csv") == "passwd.csv"
+    assert sanitize_filename("C:\\Users\\evil\\..\\sales\x00.xlsx") == "sales.xlsx"
+    assert sanitize_filename("...") == "upload.csv"
+
+    csv_file = tmp_path / "many_rows.csv"
+    csv_file.write_text("id,val\n1,a\n2,b\n3,c\n4,d\n", encoding="utf-8")
+    with pytest.raises(AppError) as row_err:
+        parse_upload_dataframe(csv_file, "csv", max_rows=2)
+    assert row_err.value.code == "ROW_LIMIT_EXCEEDED"
+    assert row_err.value.status_code == 413
+
+
+def test_csv_delimiter_detection_table_rename_and_reupload(tmp_path: Path) -> None:
+    """Detect semicolon/pipe CSV delimiters, emit quality warnings, rename table, and re-upload."""
+    with _setup_app(tmp_path) as client:
+        reg = client.post(
+            "/api/auth/register",
+            json={"email": "m3@example.com", "full_name": "M3", "password": "Password123!"},
+        )
+        headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+        ws_id = client.get("/api/workspaces", headers=headers).json()[0]["id"]
+
+        # Semicolon-delimited CSV with duplicate row and high-null column
+        semi_csv = (
+            "order_id;customer_name;notes\n"
+            "101;Alice;\n"
+            "101;Alice;\n"
+            "102;Bob;\n"
+        ).encode("utf-8-sig")
+
+        up = client.post(
+            f"/api/workspaces/{ws_id}/datasets/upload",
+            files={"file": ("eu_orders.csv", semi_csv, "text/csv")},
+            headers=headers,
+        )
+        assert up.status_code == 201, up.text
+        ds_id = up.json()["id"]
+
+        prof = client.post(
+            f"/api/workspaces/{ws_id}/datasets/{ds_id}/profile",
+            headers=headers,
+        )
+        assert prof.status_code == 200
+        p_body = prof.json()["profile"]
+        assert p_body["detected_delimiter"] == ";"
+        assert p_body["detected_encoding"] == "utf-8-sig"
+        assert any("duplicate" in w.lower() for w in p_body["warnings"])
+        assert any("notes" in w.lower() for w in p_body["warnings"])
+
+        imp = client.post(
+            f"/api/workspaces/{ws_id}/datasets/{ds_id}/import",
+            json={"table_name": "eu_orders"},
+            headers=headers,
+        )
+        assert imp.status_code == 200
+        orig_source_id = imp.json()["source_id"]
+
+        # Rename table from eu_orders -> clean_orders
+        renamed = client.patch(
+            f"/api/workspaces/{ws_id}/datasets/{ds_id}/tables/eu_orders",
+            json={"new_name": "clean_orders"},
+            headers=headers,
+        )
+        assert renamed.status_code == 200, renamed.text
+        assert renamed.json()["dataset"]["table_name"] == "clean_orders"
+        assert renamed.json()["tables"][0]["name"] == "clean_orders"
+
+        # Preview the renamed table
+        prev = client.get(
+            f"/api/workspaces/{ws_id}/datasets/{ds_id}/preview?table_name=clean_orders",
+            headers=headers,
+        )
+        assert prev.status_code == 200
+        assert prev.json()["total_rows"] == 3
+
+        # Re-upload updated pipe-delimited CSV preserving dataset_id & source_id
+        pipe_csv = b"order_id|customer_name|amount\n201|Carol|500\n202|Dave|750\n"
+        reup = client.put(
+            f"/api/workspaces/{ws_id}/datasets/{ds_id}/reupload",
+            files={"file": ("eu_orders_v2.csv", pipe_csv, "text/csv")},
+            headers=headers,
+        )
+        assert reup.status_code == 200, reup.text
+        assert reup.json()["id"] == ds_id
+        assert reup.json()["source_id"] == orig_source_id
+        assert reup.json()["row_count"] == 2
+        assert reup.json()["profile"]["detected_delimiter"] == "|"

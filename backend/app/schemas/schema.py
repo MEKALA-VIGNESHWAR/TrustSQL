@@ -42,13 +42,13 @@ class SuggestedQuestionsResponse(BaseModel):
 
 
 class RelationshipProfile(BaseModel):
-    """Foreign key or inferred join relationship between two tables."""
+    """Foreign key, user-confirmed, or inferred join relationship between two tables."""
 
     from_table: str
     from_column: str
     to_table: str
     to_column: str
-    origin: Literal["enforced", "inferred"]
+    origin: Literal["enforced", "user_confirmed", "inferred"]
     confidence: float = Field(default=1.0, ge=0.0, le=1.0)
 
 

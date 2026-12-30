@@ -19,7 +19,7 @@ export interface DetectedRelationship {
   from_column: string;
   to_table: string;
   to_column: string;
-  origin: "enforced" | "inferred";
+  origin: "enforced" | "user_confirmed" | "inferred";
   confidence: number;
   confirmed?: boolean;
 }
@@ -109,6 +109,45 @@ export async function uploadZipDataset(file: File): Promise<ZipUploadResult> {
   };
 }
 
+export interface UploadColumnProfile {
+  name: string;
+  original_name: string;
+  inferred_type: string;
+  null_count: number;
+  null_pct: number;
+  converted_type?: string;
+  conversion_failures?: number;
+  date_ambiguous?: boolean;
+}
+
+export interface DatasetQualityProfile {
+  row_count: number;
+  duplicate_rows: number;
+  columns: UploadColumnProfile[];
+  detected_encoding?: string;
+  detected_delimiter?: string;
+  warnings?: string[];
+}
+
+export interface DatasetTableColumnInfo {
+  name: string;
+  data_type: string;
+  nullable: boolean;
+  is_primary_key: boolean;
+  null_pct: number;
+  unique_pct: number;
+  column_role?: string;
+}
+
+export interface DatasetTableProfile {
+  name: string;
+  schema_name: string;
+  row_count: number;
+  table_role?: string;
+  description?: string;
+  columns: DatasetTableColumnInfo[];
+}
+
 export interface DatasetRecord {
   id: string;
   workspace_id: string;
@@ -119,6 +158,7 @@ export interface DatasetRecord {
   status: string;
   file_size_bytes: number;
   row_count: number;
+  profile?: DatasetQualityProfile | null;
   created_at: string;
 }
 
@@ -198,6 +238,8 @@ export interface DatasetDetailResponse {
   dataset: DatasetRecord;
   analytics: DatasetAnalytics | null;
   preview: DatasetPreviewResponse | null;
+  tables?: DatasetTableProfile[];
+  relationships?: DetectedRelationship[];
 }
 
 export async function listDatasets(): Promise<DatasetRecord[]> {
@@ -313,7 +355,8 @@ export async function getDatasetPreview(
   datasetId: string,
   search: string,
   page: number,
-  pageSize = 25
+  pageSize = 25,
+  tableName = ""
 ): Promise<DatasetPreviewResponse> {
   const workspaceId = await resolveWorkspaceId();
   if (!workspaceId) {
@@ -324,6 +367,9 @@ export async function getDatasetPreview(
     page: String(page),
     page_size: String(pageSize),
   });
+  if (tableName.trim()) {
+    params.set("table_name", tableName.trim());
+  }
   const res = await fetch(
     `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/preview?${params.toString()}`,
     { headers: authHeaders() }
@@ -333,6 +379,55 @@ export async function getDatasetPreview(
     throw new Error(errBody.message || `Preview failed (${res.status}).`);
   }
   return (await res.json()) as DatasetPreviewResponse;
+}
+
+export async function renameDatasetTable(
+  datasetId: string,
+  tableName: string,
+  newName: string
+): Promise<DatasetDetailResponse> {
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found.");
+  }
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/tables/${encodeURIComponent(tableName)}`,
+    {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json", ...authHeaders() },
+      body: JSON.stringify({ new_name: newName }),
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Failed to rename table (${res.status}).`);
+  }
+  return (await res.json()) as DatasetDetailResponse;
+}
+
+export async function reuploadDataset(
+  datasetId: string,
+  file: File
+): Promise<DatasetRecord> {
+  const workspaceId = await resolveWorkspaceId();
+  if (!workspaceId) {
+    throw new Error("No active workspace found.");
+  }
+  const formData = new FormData();
+  formData.append("file", file);
+  const res = await fetch(
+    `/api/workspaces/${encodeURIComponent(workspaceId)}/datasets/${encodeURIComponent(datasetId)}/reupload`,
+    {
+      method: "PUT",
+      headers: authHeaders(),
+      body: formData,
+    }
+  );
+  if (!res.ok) {
+    const errBody = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(errBody.message || `Re-upload failed (${res.status}).`);
+  }
+  return (await res.json()) as DatasetRecord;
 }
 
 export async function deleteDataset(datasetId: string): Promise<void> {

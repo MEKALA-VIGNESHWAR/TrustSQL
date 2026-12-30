@@ -9,7 +9,7 @@ from fastapi import APIRouter, Body, Depends
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_workspace_for_user
+from app.api.deps import get_workspace_admin, get_workspace_for_user
 from app.api.sources import build_adapter
 from app.config import Settings, get_settings
 from app.core.crypto import decrypt_secret
@@ -125,7 +125,7 @@ def _to_discovery_response(meta: SchemaMetadata) -> SchemaDiscoveryResponse:
 )
 def run_source_profile(
     source_id: str,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
     payload: Annotated[SchemaProfileRequest | None, Body()] = None,
@@ -264,7 +264,7 @@ def get_suggested_questions(
 def update_schema_privacy(
     source_id: str,
     payload: SchemaPrivacyUpdateRequest,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> SchemaDiscoveryResponse:
     """Toggle sample value inclusion; strips stored samples immediately when disabled."""
@@ -301,7 +301,7 @@ def update_table_description(
     source_id: str,
     table_name: str,
     payload: TableDescriptionUpdateRequest,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     db: Annotated[Session, Depends(get_db)],
 ) -> SchemaDiscoveryResponse:
     """Persist a user-edited description for a profiled table."""

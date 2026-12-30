@@ -76,11 +76,12 @@ class AskClarification(BaseModel):
 
 
 class AskTiming(BaseModel):
-    """Latency, token, and cost accounting for a query."""
+    """Latency, token, cost, and stage-level timing accounting for a query."""
 
     latency_ms: float
     tokens: int
     cost_usd: float
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
 
 
 class AskResponse(BaseModel):
@@ -103,6 +104,7 @@ class AskResponse(BaseModel):
     chart_hint: ChartHint = "table"
     lineage: dict[str, Any] | None = None
     reproducibility: dict[str, str] | None = None
+    semantic_verification: dict[str, Any] | None = None
     current_stage: str | None = None
     blocked_reason_class: str | None = None
     error_code: str | None = None

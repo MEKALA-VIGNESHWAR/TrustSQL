@@ -13,6 +13,7 @@ import pandas as pd  # type: ignore[import-untyped]
 
 from app.core.errors import AppError
 from app.core.uploads import (
+    MAX_UPLOAD_ROWS,
     deduplicate_columns,
     parse_upload_dataframe,
     sanitize_cell_value,
@@ -259,6 +260,12 @@ def _compute_large_csv_streaming(
             col_names = deduplicate_columns(orig_names)
         chunk.columns = col_names
         total_rows += len(chunk)
+        if total_rows > MAX_UPLOAD_ROWS:
+            raise AppError(
+                code="ROW_LIMIT_EXCEEDED",
+                message=f"File has more than {MAX_UPLOAD_ROWS} rows (the supported limit).",
+                status_code=413,
+            )
         for col in col_names:
             null_counts[col] += int(chunk[col].isna().sum())
 

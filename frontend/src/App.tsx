@@ -16,6 +16,14 @@ import { AskPage } from "@/pages/AskPage";
 const OverviewPage = lazy(() =>
   import("@/pages/OverviewPage").then((m) => ({ default: m.OverviewPage }))
 );
+const DashboardsPage = lazy(() =>
+  import("@/pages/DashboardsPage").then((m) => ({ default: m.DashboardsPage }))
+);
+const ScheduledReportsPage = lazy(() =>
+  import("@/pages/ScheduledReportsPage").then((m) => ({
+    default: m.ScheduledReportsPage,
+  }))
+);
 const DataSourcesPage = lazy(() =>
   import("@/pages/DataSourcesPage").then((m) => ({ default: m.DataSourcesPage }))
 );
@@ -42,6 +50,11 @@ const QueryHistoryPage = lazy(() =>
 );
 const TrustCenterPage = lazy(() =>
   import("@/pages/TrustCenterPage").then((m) => ({ default: m.TrustCenterPage }))
+);
+const WorkspaceMembersPage = lazy(() =>
+  import("@/pages/WorkspaceMembersPage").then((m) => ({
+    default: m.WorkspaceMembersPage,
+  }))
 );
 const EvaluationPage = lazy(() =>
   import("@/pages/EvaluationPage").then((m) => ({ default: m.EvaluationPage }))
@@ -101,6 +114,9 @@ export function TrustSqlShell() {
             <Route path="/" element={<OverviewPage />} />
             <Route path="/ask" element={<AskPage />} />
             <Route path="/ask/:queryId" element={<AskPage />} />
+            <Route path="/dashboards" element={<DashboardsPage />} />
+            <Route path="/dashboards/:dashboardId" element={<DashboardsPage />} />
+            <Route path="/reports" element={<ScheduledReportsPage />} />
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/history" element={<QueryHistoryPage mode="history" />} />
             <Route path="/sources" element={<DataSourcesPage />} />
@@ -108,6 +124,7 @@ export function TrustSqlShell() {
             <Route path="/explorer" element={<DataExplorerPage />} />
             <Route path="/definitions" element={<SemanticLayerPage />} />
             <Route path="/trust" element={<TrustCenterPage />} />
+            <Route path="/members" element={<WorkspaceMembersPage />} />
             <Route
               path="/lab"
               element={isAdmin ? <EvaluationPage /> : <Navigate to="/" replace />}

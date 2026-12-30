@@ -9,6 +9,7 @@ import sqlglot
 from pydantic import BaseModel, Field
 from sqlglot import exp
 
+from app.core.validator import to_sqlglot_dialect
 from app.llm.base import LLMProvider, LLMRequest
 from app.llm.prompts import PROMPT_VERSION, build_explanation_prompt
 from app.schemas.ask import ChartHint
@@ -78,7 +79,7 @@ def extract_lineage(
     matched_metrics: list[str] | None = None,
 ) -> dict[str, Any]:
     """Extract referenced tables, columns, and semantic metrics from the SQL AST."""
-    sg_dialect = "postgres" if dialect == "postgresql" else "sqlite"
+    sg_dialect = to_sqlglot_dialect(dialect)
     columns_used: list[str] = []
     try:
         tree = sqlglot.parse_one(sql, read=sg_dialect)

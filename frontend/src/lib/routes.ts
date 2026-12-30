@@ -1,14 +1,17 @@
 import {
   BarChart3,
   BookOpen,
+  CalendarClock,
   Database,
   History,
   LayoutDashboard,
+  LayoutGrid,
   Lightbulb,
   MessageSquareText,
   PlugZap,
   Settings,
   ShieldCheck,
+  Users,
   type LucideIcon,
 } from "lucide-react";
 
@@ -42,6 +45,24 @@ export const APP_ROUTES: AppRouteMeta[] = [
     group: "Analyze",
     icon: MessageSquareText,
     subtitle: "Plain-English business intelligence",
+  },
+  {
+    id: "dashboards",
+    label: "Dashboards",
+    path: "/dashboards",
+    group: "Analyze",
+    icon: LayoutGrid,
+    subtitle: "Live charts, KPIs & analytics canvases",
+    prefetch: () => import("@/pages/DashboardsPage"),
+  },
+  {
+    id: "reports",
+    label: "Scheduled Reports",
+    path: "/reports",
+    group: "Analyze",
+    icon: CalendarClock,
+    subtitle: "Automated deliveries & metric alerts",
+    prefetch: () => import("@/pages/ScheduledReportsPage"),
   },
   {
     id: "insights",
@@ -98,6 +119,15 @@ export const APP_ROUTES: AppRouteMeta[] = [
     prefetch: () => import("@/pages/TrustCenterPage"),
   },
   {
+    id: "members",
+    label: "Members",
+    path: "/members",
+    group: "Trust",
+    icon: Users,
+    subtitle: "Workspace RBAC & security audit trail",
+    prefetch: () => import("@/pages/WorkspaceMembersPage"),
+  },
+  {
     id: "lab",
     label: "Lab",
     path: "/lab",
@@ -123,6 +153,9 @@ export const SIDEBAR_GROUP_ORDER: NavGroupId[] = ["Analyze", "Data", "Trust"];
 export function getRouteForPath(pathname: string): AppRouteMeta {
   if (pathname.startsWith("/ask")) {
     return APP_ROUTES.find((r) => r.id === "ask") ?? APP_ROUTES[0];
+  }
+  if (pathname.startsWith("/dashboards")) {
+    return APP_ROUTES.find((r) => r.id === "dashboards") ?? APP_ROUTES[0];
   }
   return (
     APP_ROUTES.find((r) => r.path === pathname) ??

@@ -10,9 +10,11 @@ import {
   Copy,
   Download,
   Info,
+  LayoutGrid,
   Pin,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   ShieldX,
   Table2,
   ThumbsDown,
@@ -20,6 +22,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { saveAnswerToDashboard, type WidgetType } from "@/api/dashboards";
 import type {
   AskClarifyRequest,
   AskResponse,
@@ -114,6 +117,7 @@ function AnswerCardInner({
   const [selectedClarifyId, setSelectedClarifyId] = useState<string>("");
   const [clarifyText, setClarifyText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
+  const [savingToDash, setSavingToDash] = useState(false);
 
   if (item.is_running) {
     return (
@@ -429,6 +433,35 @@ function AnswerCardInner({
     notify("CSV exported.", "success");
   };
 
+  const handleSaveToDashboard = async () => {
+    if (!res.sql) {
+      notify("No validated SQL available to save.");
+      return;
+    }
+    setSavingToDash(true);
+    try {
+      const wType: WidgetType =
+        res.chart_hint === "kpi" ||
+        res.chart_hint === "line" ||
+        res.chart_hint === "bar"
+          ? res.chart_hint
+          : "table";
+      const saved = await saveAnswerToDashboard({
+        sourceId: item.connection_id,
+        queryLogId: res.query_log_id,
+        question: item.question,
+        sql: res.sql,
+        widgetType: wType,
+      });
+      notify("Saved widget to BI Dashboard.", "success");
+      navigate(`/dashboards/${saved.dashboardId}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not save to dashboard.");
+    } finally {
+      setSavingToDash(false);
+    }
+  };
+
   const handleOpenDetails = () => {
     openDetails({
       title: "Answer Details",
@@ -551,6 +584,13 @@ function AnswerCardInner({
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <TrustChip confidence={res.confidence} status={res.status} />
 
+        {res.semantic_verification?.verified ? (
+          <Badge variant="success">
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Semantically Verified</span>
+          </Badge>
+        ) : null}
+
         {res.metric_badge ? (
           <Badge variant={res.metric_badge.approved ? "primary" : "warning"}>
             <span>
@@ -642,6 +682,17 @@ function AnswerCardInner({
             <Pin className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>{item.pinned ? "Pinned" : "Pin to Overview"}</span>
           </Button>
+          {res.sql ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={savingToDash}
+              onClick={() => void handleSaveToDashboard()}
+            >
+              <LayoutGrid className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>{savingToDash ? "Saving..." : "Save to Dashboard"}</span>
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" onClick={handleOpenDetails}>
             <Info className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>Details</span>

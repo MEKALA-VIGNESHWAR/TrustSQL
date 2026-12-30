@@ -154,41 +154,63 @@ def _profile_column(
     )
 
 
+def _data_type_family(data_type: str) -> str:
+    """Classify SQL data types into broad join-compatibility families."""
+    dt = data_type.lower()
+    if any(k in dt for k in ("int", "num", "dec", "float", "real", "double")):
+        return "numeric"
+    if "bool" in dt:
+        return "boolean"
+    if "date" in dt or "time" in dt:
+        return "date"
+    return "string"
+
+
+def _singular_stem(table_name: str) -> str:
+    """Normalize plural table names ('customers', 'categories') to singular stem."""
+    lower = table_name.strip().lower()
+    if lower.endswith("ies") and len(lower) > 4:
+        return lower[:-3] + "y"
+    if lower.endswith("s") and len(lower) > 2:
+        return lower[:-1]
+    return lower
+
+
 def infer_relationships(
     adapter: DataAdapter,
     tables: list[TableInfo],
     enforced_rels: list[RelationshipProfile],
 ) -> list[RelationshipProfile]:
-    """Infer candidate joins via column-name match and value overlap (origin='inferred')."""
+    """Infer candidate joins via naming, data types, uniqueness, null%, and value overlap."""
     enforced_pairs = {
         (r.from_table, r.from_column, r.to_table, r.to_column) for r in enforced_rels
     }
-    # Candidate targets: enforced PKs plus identifier-named columns (uploaded
-    # datasets usually have no declared PKs). Uniqueness is verified per
-    # target below before any inferred relationship is emitted.
-    pk_targets: list[tuple[str, str]] = []
+    pk_targets: list[tuple[str, str, str]] = []
     for tbl in tables:
         for col in tbl.columns:
             if col.is_primary_key or is_identifier_name(col.name):
-                pk_targets.append((tbl.name, col.name))
+                pk_targets.append((tbl.name, col.name, _data_type_family(col.data_type)))
 
     inferred: list[RelationshipProfile] = []
     pk_cache: dict[tuple[str, str], set[str]] = {}
-    unique_cache: dict[tuple[str, str], bool] = {}
+    unique_cache: dict[tuple[str, str], tuple[bool, float]] = {}
 
-    def _target_is_unique(table_name: str, col_name: str) -> bool:
-        """Return True when the target column is unique over non-null rows."""
+    def _target_unique_and_null_pct(table_name: str, col_name: str) -> tuple[bool, float]:
+        """Return (is_unique_over_non_null, null_pct) for candidate target key."""
         key = (table_name, col_name)
         if key not in unique_cache:
             q_table = _quote_ident(table_name)
             q_col = _quote_ident(col_name)
             res = adapter.execute_readonly(
-                f"SELECT COUNT({q_col}) AS nn, COUNT(DISTINCT {q_col}) AS dc FROM {q_table}",
+                f"SELECT COUNT(*) AS tot, COUNT({q_col}) AS nn, COUNT(DISTINCT {q_col}) AS dc FROM {q_table}",
                 max_rows=1,
             )
             row = res.rows[0] if res.rows else {}
-            nn, dc = int(row.get("nn") or 0), int(row.get("dc") or 0)
-            unique_cache[key] = nn > 0 and dc == nn
+            tot = int(row.get("tot") or 0)
+            nn = int(row.get("nn") or 0)
+            dc = int(row.get("dc") or 0)
+            null_pct = ((tot - nn) / tot * 100.0) if tot > 0 else 100.0
+            unique_cache[key] = (nn > 0 and dc == nn, null_pct)
         return unique_cache[key]
 
     for tbl in tables:
@@ -196,17 +218,35 @@ def infer_relationships(
             if col.is_primary_key:
                 continue
             col_lower = col.name.lower()
-            for target_tbl, target_col in pk_targets:
+            src_family = _data_type_family(col.data_type)
+            if src_family not in ("numeric", "string"):
+                continue
+
+            for target_tbl, target_col, dst_family in pk_targets:
                 if target_tbl == tbl.name:
+                    continue
+                if src_family != dst_family:
                     continue
                 if (tbl.name, col.name, target_tbl, target_col) in enforced_pairs:
                     continue
+
                 target_lower = target_col.lower()
-                name_match = col_lower == target_lower or (
-                    col_lower.endswith("_id")
-                    and target_tbl.lower().startswith(col_lower[:-3])
+                target_stem = _singular_stem(target_tbl)
+                name_match = (
+                    col_lower == target_lower
+                    or (
+                        col_lower.endswith("_id")
+                        and (
+                            target_tbl.lower().startswith(col_lower[:-3])
+                            or (target_lower == "id" and col_lower[:-3] == target_stem)
+                        )
+                    )
                 )
                 if not name_match:
+                    continue
+
+                is_uniq, target_null_pct = _target_unique_and_null_pct(target_tbl, target_col)
+                if not is_uniq or target_null_pct > 5.0:
                     continue
 
                 src_vals = _fetch_distinct_values(adapter, tbl.name, col.name)
@@ -220,10 +260,8 @@ def infer_relationships(
                 if not dst_vals:
                     continue
 
-                if not _target_is_unique(target_tbl, target_col):
-                    continue
                 overlap = len(src_vals & dst_vals) / len(src_vals)
-                if overlap >= 0.9:
+                if overlap >= 0.85:
                     inferred.append(
                         RelationshipProfile(
                             from_table=tbl.name,

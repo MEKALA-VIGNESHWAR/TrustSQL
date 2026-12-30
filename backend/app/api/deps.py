@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.core.errors import AppError
+from app.core.permissions import require_workspace_role
 from app.core.security import (
     DEV_LOCAL_USER_EMAIL,
     DEV_LOCAL_USER_ID,
@@ -72,18 +73,36 @@ def get_workspace_for_user(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> Workspace:
-    """Fetch a workspace and enforce that the caller is its owner."""
-    workspace = db.get(Workspace, workspace_id)
-    if workspace is None:
-        raise AppError(
-            code="WORKSPACE_NOT_FOUND",
-            message="Workspace not found.",
-            status_code=404,
-        )
-    if workspace.owner_id != current_user.id:
-        raise AppError(
-            code="WORKSPACE_FORBIDDEN",
-            message="You do not have access to this workspace.",
-            status_code=403,
-        )
+    """Fetch a workspace and enforce that the caller has active VIEWER+ membership."""
+    workspace, _ = require_workspace_role(db, workspace_id, current_user, "VIEWER")
+    return workspace
+
+
+def get_workspace_analyst(
+    workspace_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Workspace:
+    """Fetch a workspace and enforce that the caller has active ANALYST+ membership."""
+    workspace, _ = require_workspace_role(db, workspace_id, current_user, "ANALYST")
+    return workspace
+
+
+def get_workspace_admin(
+    workspace_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Workspace:
+    """Fetch a workspace and enforce that the caller has active ADMIN+ membership."""
+    workspace, _ = require_workspace_role(db, workspace_id, current_user, "ADMIN")
+    return workspace
+
+
+def get_workspace_owner(
+    workspace_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Workspace:
+    """Fetch a workspace and enforce that the caller has active OWNER membership."""
+    workspace, _ = require_workspace_role(db, workspace_id, current_user, "OWNER")
     return workspace

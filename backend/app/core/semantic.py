@@ -4,7 +4,12 @@ import yaml  # type: ignore[import-untyped]
 
 from app.core.errors import AppError
 from app.core.executor import execute_validated_query
-from app.core.validator import SQLDialect, validate_sql
+from app.core.validator import (
+    SQLDialect,
+    default_schema_for_dialect,
+    normalize_dialect,
+    validate_sql,
+)
 from app.db.adapters.base import DataAdapter
 from app.schemas.schema import RelationshipProfile, TableProfile
 from app.schemas.semantic import (
@@ -159,7 +164,7 @@ def match_semantic_terms(
 
 def validate_metric_sql(sql: str, dialect: str = "postgresql") -> tuple[bool, str]:
     """Validate that a metric SQL query is a single read-only SELECT via the core validator."""
-    norm_dialect: SQLDialect = "sqlite" if dialect == "sqlite" else "postgresql"
+    norm_dialect: SQLDialect = normalize_dialect(dialect)
     result, _ = validate_sql(sql, dialect=norm_dialect, row_limit=1)
     if not result.valid:
         return False, "; ".join(result.errors)
@@ -184,7 +189,23 @@ def test_metric_expression(
         sql = f"SELECT ({expr}) AS metric_value LIMIT 1"
 
     dialect = adapter.get_dialect()
-    validation, validated = validate_sql(sql, dialect=dialect, adapter=adapter, row_limit=1)
+    discovered_tables = adapter.get_schema()
+    allowed_schema: dict[str, set[str]] = {
+        t.name: {c.name for c in t.columns} for t in discovered_tables
+    }
+    default_schema = (
+        discovered_tables[0].schema_name
+        if discovered_tables and discovered_tables[0].schema_name
+        else default_schema_for_dialect(dialect)
+    )
+    validation, validated = validate_sql(
+        sql,
+        dialect=dialect,
+        allowed_schema=allowed_schema,
+        default_schema=default_schema,
+        adapter=adapter,
+        row_limit=1,
+    )
     if not validation.valid or validated is None:
         return MetricTestResponse(valid=False, sql=sql, reason="; ".join(validation.errors))
 

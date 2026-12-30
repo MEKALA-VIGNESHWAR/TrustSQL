@@ -14,7 +14,7 @@ venv/
 *.egg-info/
 dist/
 build/
-
+.agents 
 # Node / Frontend
 node_modules/
 frontend/dist/
@@ -23,8 +23,13 @@ frontend/.vite/
 # Local data / vector store / artifacts
 *.db
 *.sqlite3
+*.duckdb
+*.duckdb.wal
 *.pkl
 chroma_db/
+data/chroma/
+data/uploads/
+data/report_outbox/
 
 # IDE / OS
 .vscode/

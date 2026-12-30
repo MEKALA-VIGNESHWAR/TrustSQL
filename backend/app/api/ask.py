@@ -14,7 +14,9 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, limiter
 from app.config import Settings, get_settings
+from app.core.audit import record_audit_event
 from app.core.errors import AppError
+from app.core.permissions import WorkspaceRole, require_workspace_role
 from app.core.pipeline import run_ask_pipeline
 from app.db.models import Clarification, QueryLog, User, Workspace
 from app.db.session import get_db
@@ -34,26 +36,24 @@ def get_llm_provider_override() -> LLMProvider | None:
     return None
 
 
-def _get_owned_workspace(db: Session, workspace_id: str, user: User) -> Workspace:
-    """Fetch workspace and verify caller ownership."""
-    workspace = db.get(Workspace, workspace_id)
-    if workspace is None:
-        raise AppError(
-            code="WORKSPACE_NOT_FOUND",
-            message="Workspace not found.",
-            status_code=404,
-        )
-    if workspace.owner_id != user.id:
-        raise AppError(
-            code="WORKSPACE_FORBIDDEN",
-            message="You do not have access to this workspace.",
-            status_code=403,
-        )
+def _require_workspace_access(
+    db: Session,
+    workspace_id: str,
+    user: User,
+    min_role: WorkspaceRole = "ANALYST",
+) -> Workspace:
+    """Fetch workspace and verify caller holds at least `min_role`."""
+    workspace, _ = require_workspace_role(db, workspace_id, user, min_role)
     return workspace
 
 
-def _get_owned_query_log(db: Session, query_id: str, user: User) -> QueryLog:
-    """Fetch a QueryLog and verify workspace ownership."""
+def _get_accessible_query_log(
+    db: Session,
+    query_id: str,
+    user: User,
+    min_role: WorkspaceRole = "VIEWER",
+) -> QueryLog:
+    """Fetch a QueryLog and verify caller holds at least `min_role` on its workspace."""
     qlog = db.get(QueryLog, query_id)
     if qlog is None:
         raise AppError(
@@ -61,8 +61,37 @@ def _get_owned_query_log(db: Session, query_id: str, user: User) -> QueryLog:
             message="Query not found.",
             status_code=404,
         )
-    _get_owned_workspace(db, qlog.workspace_id, user)
+    _require_workspace_access(db, qlog.workspace_id, user, min_role=min_role)
     return qlog
+
+
+def _audit_ask_outcome(
+    db: Session,
+    *,
+    workspace_id: str,
+    actor: str,
+    resp: AskResponse,
+) -> None:
+    """Record query_executed or query_rejected audit trail without logging raw result rows."""
+    action = (
+        "query_rejected"
+        if resp.status in ("blocked", "abstained", "error")
+        else "query_executed"
+    )
+    record_audit_event(
+        db,
+        workspace_id=workspace_id,
+        actor=actor,
+        action=action,
+        detail={
+            "query_log_id": resp.query_log_id,
+            "status": resp.status,
+            "tables_used": resp.tables_used,
+            "row_count": resp.answer.row_count if resp.answer else 0,
+            "blocked_reason_class": resp.blocked_reason_class,
+        },
+        commit=True,
+    )
 
 
 @router.post("", response_model=AskResponse)
@@ -75,10 +104,10 @@ async def ask_question(
     db: Annotated[Session, Depends(get_db)],
     llm_override: Annotated[LLMProvider | None, Depends(get_llm_provider_override)],
 ) -> AskResponse:
-    """Run the TrustSQL Ask pipeline for a plain-English business question."""
+    """Run the TrustSQL Ask pipeline for a plain-English business question (ANALYST+)."""
     del request
-    _get_owned_workspace(db, payload.workspace_id, current_user)
-    return await run_ask_pipeline(
+    _require_workspace_access(db, payload.workspace_id, current_user, min_role="ANALYST")
+    resp = await run_ask_pipeline(
         db,
         settings=settings,
         workspace_id=payload.workspace_id,
@@ -86,6 +115,13 @@ async def ask_question(
         question=payload.question,
         llm_provider=llm_override,
     )
+    _audit_ask_outcome(
+        db,
+        workspace_id=payload.workspace_id,
+        actor=current_user.email,
+        resp=resp,
+    )
+    return resp
 
 
 @router.post("/clarify", response_model=AskResponse)
@@ -97,8 +133,10 @@ async def clarify_question(
     llm_override: Annotated[LLMProvider | None, Depends(get_llm_provider_override)],
 ) -> AskResponse:
     """Submit a clarification answer and resume the query without re-triggering clarification."""
-    _get_owned_workspace(db, payload.workspace_id, current_user)
-    qlog = _get_owned_query_log(db, payload.query_log_id, current_user)
+    _require_workspace_access(db, payload.workspace_id, current_user, min_role="ANALYST")
+    qlog = _get_accessible_query_log(
+        db, payload.query_log_id, current_user, min_role="ANALYST"
+    )
     if qlog.workspace_id != payload.workspace_id:
         raise AppError(
             code="WORKSPACE_FORBIDDEN",
@@ -135,7 +173,7 @@ async def clarify_question(
         db.add(clar)
         db.commit()
 
-    return await run_ask_pipeline(
+    resp = await run_ask_pipeline(
         db,
         settings=settings,
         workspace_id=qlog.workspace_id,
@@ -146,6 +184,13 @@ async def clarify_question(
         clarification_answer=answer_text,
         resolved_clarification=True,
     )
+    _audit_ask_outcome(
+        db,
+        workspace_id=qlog.workspace_id,
+        actor=current_user.email,
+        resp=resp,
+    )
+    return resp
 
 
 @router.get("/{query_id}", response_model=AskResponse)
@@ -154,8 +199,8 @@ def get_ask_state(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> AskResponse:
-    """Polling fallback returning persisted query state and final AskResponse."""
-    qlog = _get_owned_query_log(db, query_id, current_user)
+    """Polling fallback returning persisted query state and final AskResponse (VIEWER+)."""
+    qlog = _get_accessible_query_log(db, query_id, current_user, min_role="VIEWER")
     if qlog.response_json and qlog.response_json != "{}":
         return AskResponse.model_validate_json(qlog.response_json)
     return AskResponse(
@@ -171,8 +216,8 @@ async def stream_ask_events(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> StreamingResponse:
-    """Stream SSE stage events for an Ask query until it reaches a terminal state."""
-    qlog = _get_owned_query_log(db, query_id, current_user)
+    """Stream SSE stage events for an Ask query until it reaches a terminal state (VIEWER+)."""
+    qlog = _get_accessible_query_log(db, query_id, current_user, min_role="VIEWER")
 
     async def _event_gen() -> AsyncIterator[str]:
         last_stage = ""
@@ -204,8 +249,8 @@ def cancel_ask_query(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> CancelResponse:
-    """Mark an in-flight query as cancelled."""
-    qlog = _get_owned_query_log(db, query_id, current_user)
+    """Mark an in-flight query as cancelled (ANALYST+)."""
+    qlog = _get_accessible_query_log(db, query_id, current_user, min_role="ANALYST")
     qlog.cancelled = True
     if qlog.status == "running":
         qlog.status = "error"

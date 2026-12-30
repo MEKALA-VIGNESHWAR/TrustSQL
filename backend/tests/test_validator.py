@@ -415,3 +415,247 @@ def test_explain_string_json_and_opt_in_flags() -> None:
         allow_cartesian_join=True,
     )
     assert res_opt.valid and val_opt is not None
+
+
+def test_schema_qualified_validation_approved_unapproved_and_catalogs() -> None:
+    """Validate catalog, schema, and table identity across default and staging schemas."""
+    # Approved explicit default schema (public)
+    ok_pub, vq_pub = validate_sql(
+        "SELECT ord_id, tot_amt FROM public.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert ok_pub.valid and vq_pub is not None
+
+    # Unapproved schema with same valid table name must be rejected
+    bad_sch, vq_bad = validate_sql(
+        "SELECT ord_id FROM ds_other_tenant.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not bad_sch.valid and vq_bad is None
+    assert any("not in the approved schema allow-list" in e for e in bad_sch.errors)
+
+    # Isolated dataset staging schema: ds_abc123 approved, public rejected!
+    ok_ds, vq_ds = validate_sql(
+        "SELECT ord_id FROM ds_abc123.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        default_schema="ds_abc123",
+    )
+    assert ok_ds.valid and vq_ds is not None
+
+    ok_ds_unqual, _ = validate_sql(
+        "SELECT ord_id FROM ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        default_schema="ds_abc123",
+    )
+    assert ok_ds_unqual.valid
+
+    bad_pub_leak, _ = validate_sql(
+        "SELECT ord_id FROM public.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        default_schema="ds_abc123",
+    )
+    assert not bad_pub_leak.valid
+    assert any("public" in e for e in bad_pub_leak.errors)
+
+    # Unapproved catalog rejected; approved catalog accepted
+    bad_cat, _ = validate_sql(
+        "SELECT ord_id FROM foreign_cat.public.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not bad_cat.valid
+    assert any("Catalog" in e for e in bad_cat.errors)
+
+    ok_cat, _ = validate_sql(
+        "SELECT ord_id FROM analytics_cat.public.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+        allowed_catalog="analytics_cat",
+    )
+    assert ok_cat.valid
+
+
+def test_same_table_name_in_multiple_schemas_and_column_isolation() -> None:
+    """Disambiguate identical table names across schemas and prevent cross-schema column bleed."""
+    multi_schema = {
+        "sales.orders": {"id", "revenue"},
+        "archive.orders": {"id", "archived_at"},
+    }
+    # Unqualified table reference is ambiguous across sales and archive
+    ambig_tbl, _ = validate_sql(
+        "SELECT id FROM orders",
+        dialect="postgresql",
+        allowed_schema=multi_schema,
+    )
+    assert not ambig_tbl.valid
+    assert any("Ambiguous unqualified table reference" in e for e in ambig_tbl.errors)
+
+    # Qualified references resolve to each schema's distinct column set
+    ok_sales, _ = validate_sql(
+        "SELECT s.id, s.revenue, a.archived_at "
+        "FROM sales.orders s JOIN archive.orders a ON s.id = a.id",
+        dialect="postgresql",
+        allowed_schema=multi_schema,
+    )
+    assert ok_sales.valid
+    assert set(ok_sales.tables_used) == {"sales.orders", "archive.orders"}
+
+    # Accessing archive-only column on sales.orders must fail
+    bleed, _ = validate_sql(
+        "SELECT archived_at FROM sales.orders",
+        dialect="postgresql",
+        allowed_schema=multi_schema,
+    )
+    assert not bleed.valid
+
+    # Invalid 3-part column schema qualifier must fail
+    bad_3part_col, _ = validate_sql(
+        "SELECT archive.orders.id FROM sales.orders",
+        dialect="postgresql",
+        allowed_schema=multi_schema,
+    )
+    assert not bad_3part_col.valid
+
+
+def test_cte_shadowing_nested_queries_joins_and_ambiguous_aliases() -> None:
+    """Reject CTE schema-shadowing bypasses, duplicate aliases, and ambiguous unqualified columns."""
+    # CTE named ord_hdr MUST NOT allow physical access to secret_schema.ord_hdr
+    cte_bypass, _ = validate_sql(
+        "WITH ord_hdr AS (SELECT 1 AS ord_id) SELECT ord_id FROM secret_schema.ord_hdr",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not cte_bypass.valid
+
+    # CTE named ghost_tbl MUST NOT allow physical access to public.ghost_tbl
+    cte_phys_ghost, _ = validate_sql(
+        "WITH ghost_tbl AS (SELECT 1 AS x) SELECT x FROM public.ghost_tbl",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not cte_phys_ghost.valid
+
+    # Duplicate CTE name in WITH clause rejected
+    dup_cte, _ = validate_sql(
+        "WITH c AS (SELECT ord_id FROM ord_hdr), c AS (SELECT cust_id FROM cust_mst) SELECT * FROM c",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not dup_cte.valid
+
+    # Duplicate table alias in FROM / JOIN rejected
+    dup_alias, _ = validate_sql(
+        "SELECT o.ord_id FROM ord_hdr o JOIN cust_mst o ON o.cust_id = o.cust_id",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not dup_alias.valid
+    assert any("Duplicate or ambiguous" in e for e in dup_alias.errors)
+
+    # Referencing raw table name after explicit alias rejected
+    stale_tbl_qual, _ = validate_sql(
+        "SELECT ord_hdr.ord_id FROM ord_hdr o",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not stale_tbl_qual.valid
+
+    # Ambiguous unqualified column cust_id across JOIN ... ON rejected
+    ambig_col, _ = validate_sql(
+        "SELECT cust_id FROM ord_hdr o JOIN cust_mst c ON o.cust_id = c.cust_id",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not ambig_col.valid
+    assert any("Ambiguous column reference" in e for e in ambig_col.errors)
+
+    # Unqualified column collapsed by JOIN ... USING passes
+    using_ok, _ = validate_sql(
+        "SELECT cust_id, o.tot_amt, c.nm FROM ord_hdr o JOIN cust_mst c USING (cust_id)",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert using_ok.valid
+
+    # Derived subquery + correlated EXISTS subquery passes when columns exist, rejects unknown
+    corr_ok, _ = validate_sql(
+        "SELECT sub.nm FROM (SELECT cust_id, nm FROM cust_mst) sub "
+        "WHERE EXISTS (SELECT 1 FROM ord_hdr o WHERE o.cust_id = sub.cust_id)",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert corr_ok.valid
+
+    corr_bad, _ = validate_sql(
+        "SELECT c.nm FROM cust_mst c "
+        "WHERE EXISTS (SELECT 1 FROM ord_hdr o WHERE o.cust_id = c.nonexistent_col)",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not corr_bad.valid
+
+
+def test_quoted_identifiers_case_sensitivity_and_system_catalogs() -> None:
+    """Enforce PostgreSQL exact-case quoted identifiers vs unquoted folding and SQLite case-insensitivity."""
+    # Unquoted uppercase in PostgreSQL folds to lowercase -> matches ord_hdr
+    pg_unquoted_upper, _ = validate_sql(
+        "SELECT ORD_ID, TOT_AMT FROM PUBLIC.ORD_HDR",
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert pg_unquoted_upper.valid
+
+    # Quoted exact lowercase in PostgreSQL -> matches ord_hdr
+    pg_quoted_exact, _ = validate_sql(
+        'SELECT "ord_id" FROM "public"."ord_hdr"',
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert pg_quoted_exact.valid
+
+    # Quoted uppercase in PostgreSQL does NOT match lowercase ord_hdr
+    pg_quoted_wrong_case, _ = validate_sql(
+        'SELECT "ORD_ID" FROM "ORD_HDR"',
+        dialect="postgresql",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert not pg_quoted_wrong_case.valid
+
+    # Mixed-case physical PostgreSQL table requires exact quoting
+    mixed_pg_schema = {"SalesOrders": {"OrderId", "NetAmount"}}
+    mixed_ok, _ = validate_sql(
+        'SELECT "OrderId", SUM("NetAmount") AS total FROM "public"."SalesOrders" GROUP BY "OrderId"',
+        dialect="postgresql",
+        allowed_schema=mixed_pg_schema,
+    )
+    assert mixed_ok.valid
+
+    mixed_unquoted_fail, _ = validate_sql(
+        "SELECT OrderId FROM SalesOrders",
+        dialect="postgresql",
+        allowed_schema=mixed_pg_schema,
+    )
+    assert not mixed_unquoted_fail.valid
+
+    # SQLite identifiers remain case-insensitive even when quoted
+    sqlite_quoted_upper, _ = validate_sql(
+        'SELECT "ORD_ID" FROM "MAIN"."ORD_HDR"',
+        dialect="sqlite",
+        allowed_schema=DEMO_SCHEMA,
+    )
+    assert sqlite_quoted_upper.valid
+
+    # Quoted uppercase system catalogs and sqlite_* internals are still blocked
+    for sys_sql in (
+        'SELECT * FROM "PG_CATALOG"."PG_TABLES"',
+        'SELECT * FROM "INFORMATION_SCHEMA"."TABLES"',
+        "SELECT * FROM sqlite_sequence",
+        "SELECT * FROM sqlite_stat1",
+    ):
+        sys_res, _ = validate_sql(sys_sql, dialect="postgresql", allowed_schema=DEMO_SCHEMA)
+        assert not sys_res.valid

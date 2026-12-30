@@ -81,15 +81,18 @@ def build_confidence_features(
     validation_passed: bool,
     uses_approved_metric: bool,
     assumptions_count: int,
-    retrieval_top_score: float = 0.7,
+    retrieval_top_score: float = 0.0,
     repair_used: bool = False,
     sanity_flag_count: int = 0,
     verified_example_similarity: float = 0.0,
+    semantic_verification_score: float = 1.0,
 ) -> ConfidenceFeatures:
-    """Scale raw pipeline signals into [0, 1] confidence features."""
+    """Scale raw pipeline signals (including semantic verification) into [0, 1] confidence features."""
+    sem_clamped = max(0.0, min(1.0, semantic_verification_score))
+    combined_validation = (0.40 + 0.60 * sem_clamped) if validation_passed else 0.0
     return ConfidenceFeatures(
         candidate_agreement_ratio=max(0.0, min(1.0, agreement_ratio)),
-        validation_checks_passed=1.0 if validation_passed else 0.0,
+        validation_checks_passed=round(combined_validation, 4),
         semantic_metric_used=1.0 if uses_approved_metric else 0.0,
         assumptions_inverse=max(0.0, min(1.0, 1.0 / (1.0 + max(0, assumptions_count)))),
         retrieval_top_score=max(0.0, min(1.0, retrieval_top_score)),

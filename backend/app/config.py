@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     max_upload_mb: int = Field(default=25, ge=1, le=200)
     max_zip_uncompressed_mb: int = Field(default=100, ge=1, le=500)
     upload_staging_dir: str = "./data/uploads"
+    dataset_retention_hours: int = Field(default=24, ge=1, le=8760)
 
     # Pipeline & safety settings
     num_candidates: int = Field(default=3, ge=1, le=5)
@@ -78,6 +79,16 @@ class Settings(BaseSettings):
     max_request_bytes: int = Field(default=27262976, ge=1024)
     enforce_migrations: bool = False
     metrics_enabled: bool = True
+
+    # Background jobs & scheduled report delivery
+    redis_url: str = ""
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "reports@trustsql.local"
+    smtp_use_tls: bool = True
+    report_outbox_dir: str = "./data/report_outbox"
 
     @model_validator(mode="after")
     def validate_production_safety(self) -> "Settings":
@@ -142,7 +153,14 @@ class Settings(BaseSettings):
                         }
                     )
         if not sources and self.target_db_url:
-            dialect = "sqlite" if self.target_db_url.startswith("sqlite") else "postgresql"
+            if self.target_db_url.startswith("sqlite"):
+                dialect = "sqlite"
+            elif self.target_db_url.startswith("duckdb"):
+                dialect = "duckdb"
+            elif self.target_db_url.startswith("mysql"):
+                dialect = "mysql"
+            else:
+                dialect = "postgresql"
             sources.append(
                 {
                     "id": "demo_shop",

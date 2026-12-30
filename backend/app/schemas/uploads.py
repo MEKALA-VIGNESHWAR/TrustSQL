@@ -28,6 +28,9 @@ class DatasetQualityProfile(BaseModel):
     row_count: int = Field(ge=0)
     duplicate_rows: int = Field(ge=0)
     columns: list[UploadColumnProfile] = Field(default_factory=list)
+    detected_encoding: str = ""
+    detected_delimiter: str = ""
+    warnings: list[str] = Field(default_factory=list)
 
 
 class DatasetResponse(BaseModel):
@@ -196,9 +199,17 @@ class DatasetPreviewResponse(BaseModel):
     page_size: int = Field(ge=1)
 
 
+class DatasetTableRenameRequest(BaseModel):
+    """Request payload for renaming a staged dataset table."""
+
+    new_name: str = Field(..., min_length=1, max_length=60)
+
+
 class DatasetDetailResponse(BaseModel):
-    """Full dataset record, computed analytics, and initial preview page."""
+    """Full dataset record, computed analytics, tables, relationships, and initial preview page."""
 
     dataset: DatasetResponse
     analytics: DatasetAnalytics | None = None
     preview: DatasetPreviewResponse | None = None
+    tables: list[TableProfile] = Field(default_factory=list)
+    relationships: list[RelationshipProfile] = Field(default_factory=list)
