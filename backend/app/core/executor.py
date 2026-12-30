@@ -70,6 +70,7 @@ def execute_validated_query(
     row_limit: int = 1000,
     question: str = "",
     max_input_table_rows: int | None = None,
+    max_response_bytes: int = 5 * 1024 * 1024,
 ) -> ExecutionOutcome:
     """Execute a query that has passed validate_sql, refusing any unvalidated input."""
     if (
@@ -87,6 +88,24 @@ def execute_validated_query(
         timeout_s=timeout_s,
         max_rows=row_limit,
     )
+    if max_response_bytes > 0 and result.rows:
+        kept_rows: list[dict[str, Any]] = []
+        used_bytes = 2
+        byte_truncated = False
+        for row in result.rows:
+            row_size = len(json.dumps(row, default=str).encode("utf-8")) + 1
+            if kept_rows and used_bytes + row_size > max_response_bytes:
+                byte_truncated = True
+                break
+            kept_rows.append(row)
+            used_bytes += row_size
+        if byte_truncated:
+            result = QueryResult(
+                columns=result.columns,
+                rows=kept_rows,
+                truncated=True,
+                execution_ms=result.execution_ms,
+            )
     result_hash = compute_result_hash(
         result,
         preserve_row_order=validated.has_order_by,

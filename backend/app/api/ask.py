@@ -304,6 +304,10 @@ async def stream_ask_events(
 
     async def _event_gen() -> AsyncIterator[str]:
         last_stage = ""
+        seq = 0
+        raw_last_id = (request.headers.get("last-event-id") or "").strip()
+        if raw_last_id.isdigit():
+            seq = int(raw_last_id)
         last_heartbeat = time.monotonic()
         deadline = time.monotonic() + 180.0
 
@@ -316,6 +320,7 @@ async def stream_ask_events(
                 break
             if current.current_stage != last_stage:
                 last_stage = current.current_stage
+                seq += 1
                 payload = json.dumps(
                     {
                         "query_log_id": current.id,
@@ -323,9 +328,14 @@ async def stream_ask_events(
                         "status": current.status,
                     }
                 )
-                yield f"event: stage\ndata: {payload}\n\n"
+                yield f"id: {seq}\nevent: stage\ndata: {payload}\n\n"
             if current.status != "running":
-                terminal_event = "error" if current.status in ("error", "blocked") else "complete"
+                seq += 1
+                terminal_event = (
+                    "cancelled"
+                    if (current.cancelled and current.status == "error")
+                    else ("error" if current.status in ("error", "blocked") else "complete")
+                )
                 final_payload = (
                     current.response_json
                     if current.response_json and current.response_json != "{}"
@@ -337,7 +347,7 @@ async def stream_ask_events(
                         }
                     )
                 )
-                yield f"event: {terminal_event}\ndata: {final_payload}\n\n"
+                yield f"id: {seq}\nevent: {terminal_event}\ndata: {final_payload}\n\n"
                 break
             if time.monotonic() - last_heartbeat >= 5.0:
                 last_heartbeat = time.monotonic()
@@ -437,8 +447,15 @@ def cancel_ask_query(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> CancelResponse:
-    """Mark an in-flight query as cancelled without allowing completion overwrite (ANALYST+)."""
+    """Cancel an in-flight query without overwriting already-completed results (ANALYST+)."""
     qlog = _get_accessible_query_log(db, query_id, current_user, min_role="ANALYST")
+    if qlog.status in ("answered", "abstained", "blocked"):
+        # Preserve terminal status and persisted response_json; never overwrite completed results
+        return CancelResponse(
+            query_log_id=qlog.id,
+            status=qlog.status,
+            cancelled=True,
+        )
     qlog.cancelled = True
     if qlog.status == "running":
         qlog.status = "error"

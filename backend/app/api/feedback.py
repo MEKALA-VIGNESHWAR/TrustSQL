@@ -7,13 +7,15 @@ import logging
 from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Response
+from fastapi import status as http_status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user
 from app.api.sources import build_adapter
 from app.config import Settings, get_settings
+from app.core.audit import record_audit_event
 from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
 from app.core.executor import execute_validated_query
@@ -399,6 +401,42 @@ def get_history(
         page=page,
         page_size=page_size,
     )
+
+
+@router.delete(
+    "/history/{query_id}",
+    status_code=http_status.HTTP_204_NO_CONTENT,
+)
+def delete_history_entry(
+    query_id: str,
+    workspace_id: Annotated[str, Query(min_length=1)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Response:
+    """Delete a workspace-scoped query history record (ADMIN+)."""
+    _require_workspace(db, workspace_id, current_user, min_role="ADMIN")
+    qlog = db.scalar(
+        select(QueryLog).where(
+            QueryLog.id == query_id,
+            QueryLog.workspace_id == workspace_id,
+        )
+    )
+    if qlog is None:
+        raise AppError(
+            code="QUERY_NOT_FOUND",
+            message="Query history record not found in this workspace.",
+            status_code=404,
+        )
+    record_audit_event(
+        db,
+        workspace_id=workspace_id,
+        actor=current_user.email,
+        action="query_history_deleted",
+        detail={"query_log_id": qlog.id},
+    )
+    db.delete(qlog)
+    db.commit()
+    return Response(status_code=http_status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/pins", response_model=PinResponse)

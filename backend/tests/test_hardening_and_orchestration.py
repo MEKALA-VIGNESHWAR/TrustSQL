@@ -250,3 +250,106 @@ def test_async_ask_job_sse_cancellation_race_followup_and_exports(tmp_path: Path
             assert refreshed is not None
             assert refreshed.status == "error"
             assert refreshed.cancelled is True
+
+        # 6. Completed query cannot be overwritten by /cancel (status & persisted answer remain intact)
+        cancel_done = client.post(f"/api/ask/{qid}/cancel", headers=ha)
+        assert cancel_done.status_code == 200
+        assert cancel_done.json()["status"] == "answered"
+        assert client.get(f"/api/ask/{qid}", headers=ha).json()["status"] == "answered"
+
+        # 7. Single-source GET and PATCH metadata (never leaking DSN)
+        src_get = client.get(f"/api/workspaces/{ws_id}/sources/{src_id}", headers=ha)
+        assert src_get.status_code == 200
+        assert "encrypted_dsn" not in src_get.json()
+        assert target_dsn not in src_get.text
+
+        src_patch = client.patch(
+            f"/api/workspaces/{ws_id}/sources/{src_id}",
+            json={"name": "Primary Retail DB"},
+            headers=ha,
+        )
+        assert src_patch.status_code == 200
+        assert src_patch.json()["name"] == "Primary Retail DB"
+
+        # 8. History delete enforces workspace isolation & removes record
+        assert client.delete(f"/api/history/{qid}?workspace_id={ws_id}", headers=hb).status_code == 403
+        assert client.delete(f"/api/history/{qid}?workspace_id={ws_id}", headers=ha).status_code == 204
+        assert client.get(f"/api/ask/{qid}", headers=ha).status_code == 404
+
+
+def test_executor_response_byte_cap_and_concurrent_query_quota(tmp_path: Path) -> None:
+    """Verify executor response-size cap sets truncated=True and concurrent query quota returns 429."""
+    from app.core.errors import AppError
+    from app.core.executor import execute_validated_query
+    from app.core.usage import enforce_usage_quotas
+    from app.db.adapters.sqlite import SqliteAdapter
+    from app.db.models import DataSource, User, Workspace
+
+    target_db = tmp_path / "cap_target.db"
+    with sqlite3.connect(target_db) as conn:
+        conn.execute("CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)")
+        for i in range(10):
+            conn.execute("INSERT INTO notes VALUES (?, ?)", (i, "X" * 300))
+        conn.commit()
+
+    adapter = SqliteAdapter(f"sqlite+pysqlite:///{target_db.as_posix()}", timeout_s=5)
+    try:
+        vr, vq = validate_sql(
+            "SELECT id, body FROM notes ORDER BY id",
+            dialect="sqlite",
+            allowed_schema={"notes": {"id", "body"}},
+        )
+        assert vr.valid and vq is not None
+        outcome = execute_validated_query(adapter, vq, max_response_bytes=800)
+        assert outcome.result.truncated is True
+        assert 1 <= len(outcome.result.rows) < 10
+    finally:
+        adapter.close()
+
+    # Concurrent query quota check
+    quota_db = tmp_path / "quota.db"
+    db_url = f"sqlite+pysqlite:///{quota_db.as_posix()}"
+    Base.metadata.create_all(bind=get_engine(db_url))
+    settings = Settings(
+        _env_file=None,
+        app_env="test",
+        app_db_url=db_url,
+        max_concurrent_queries=1,
+    )
+    with get_session_factory(db_url)() as db:
+        u = User(email="q@test.local", full_name="Q", password_hash="x")
+        db.add(u)
+        db.flush()
+        ws = Workspace(name="QWS", owner_id=u.id)
+        db.add(ws)
+        db.flush()
+        src = DataSource(
+            workspace_id=ws.id,
+            catalog_id="c1",
+            name="S1",
+            dialect="sqlite",
+            encrypted_dsn="enc",
+        )
+        db.add(src)
+        db.flush()
+        active_q = QueryLog(
+            workspace_id=ws.id,
+            source_id=src.id,
+            question="running",
+            normalized_question="running",
+            status="running",
+            cancelled=False,
+        )
+        db.add(active_q)
+        db.commit()
+
+        # Self-exclusion passes for active_q itself
+        enforce_usage_quotas(db, workspace_id=ws.id, settings=settings, exclude_query_id=active_q.id)
+
+        # A second concurrent query is rejected with 429 CONCURRENT_QUERY_LIMIT_EXCEEDED
+        try:
+            enforce_usage_quotas(db, workspace_id=ws.id, settings=settings)
+            raise AssertionError("Expected CONCURRENT_QUERY_LIMIT_EXCEEDED")
+        except AppError as err:
+            assert err.code == "CONCURRENT_QUERY_LIMIT_EXCEEDED"
+            assert err.status_code == 429

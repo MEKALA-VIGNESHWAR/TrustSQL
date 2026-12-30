@@ -332,7 +332,12 @@ async def run_ask_pipeline(
 ) -> AskResponse:
     """Execute the full TrustSQL Ask pipeline with validation, ranking, and persistence."""
     started = time.perf_counter()
-    enforce_usage_quotas(db, workspace_id=workspace_id, settings=settings)
+    enforce_usage_quotas(
+        db,
+        workspace_id=workspace_id,
+        settings=settings,
+        exclude_query_id=query_log.id if query_log is not None else None,
+    )
 
     source = db.scalar(
         select(DataSource).where(

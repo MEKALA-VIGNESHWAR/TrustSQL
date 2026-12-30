@@ -23,6 +23,7 @@ from app.schemas.sources import (
     DataSourceRegisterRequest,
     DataSourceResponse,
     DataSourceTestResponse,
+    DataSourceUpdateRequest,
     ServerSourceCatalogItem,
 )
 
@@ -95,6 +96,69 @@ def list_workspace_sources(
         .order_by(DataSource.created_at.asc())
     ).all()
     return [_to_source_response(row) for row in rows]
+
+
+@router.get(
+    "/workspaces/{workspace_id}/sources/{source_id}",
+    response_model=DataSourceResponse,
+)
+def get_workspace_source(
+    source_id: str,
+    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> DataSourceResponse:
+    """Retrieve metadata for a single registered data source (VIEWER+, no DSN)."""
+    src = db.scalar(
+        select(DataSource).where(
+            DataSource.id == source_id,
+            DataSource.workspace_id == workspace.id,
+        )
+    )
+    if src is None:
+        raise AppError(
+            code="SOURCE_NOT_FOUND",
+            message="Data source not found in this workspace.",
+            status_code=404,
+        )
+    return _to_source_response(src)
+
+
+@router.patch(
+    "/workspaces/{workspace_id}/sources/{source_id}",
+    response_model=DataSourceResponse,
+)
+def update_workspace_source(
+    source_id: str,
+    payload: DataSourceUpdateRequest,
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> DataSourceResponse:
+    """Update a registered data source's display name (ADMIN+)."""
+    src = db.scalar(
+        select(DataSource).where(
+            DataSource.id == source_id,
+            DataSource.workspace_id == workspace.id,
+        )
+    )
+    if src is None:
+        raise AppError(
+            code="SOURCE_NOT_FOUND",
+            message="Data source not found in this workspace.",
+            status_code=404,
+        )
+    src.name = payload.name.strip()
+    db.add(src)
+    record_audit_event(
+        db,
+        workspace_id=workspace.id,
+        actor=current_user.email,
+        action="source_updated",
+        detail={"source_id": src.id, "name": src.name},
+    )
+    db.commit()
+    db.refresh(src)
+    return _to_source_response(src)
 
 
 @router.post(

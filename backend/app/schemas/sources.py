@@ -20,6 +20,12 @@ class DataSourceRegisterRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=120)
 
 
+class DataSourceUpdateRequest(BaseModel):
+    """Payload for PATCH /api/workspaces/{workspace_id}/sources/{source_id}."""
+
+    name: str = Field(..., min_length=1, max_length=120)
+
+
 class DataSourceResponse(BaseModel):
     """Registered data source metadata (never includes DSN or credentials)."""
 

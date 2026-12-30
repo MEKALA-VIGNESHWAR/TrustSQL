@@ -71,6 +71,7 @@ class Settings(BaseSettings):
     cache_ttl_s: int = Field(default=3600, ge=0)
     daily_question_quota: int = Field(default=500, ge=1)
     daily_llm_budget_usd: float = Field(default=5.0, ge=0.0)
+    max_concurrent_queries: int = Field(default=5, ge=1, le=100)
     insights_enabled: bool = True
 
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
