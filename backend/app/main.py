@@ -65,7 +65,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             job_manager.recover_unfinished_jobs(cfg.app_db_url, run_async=True)
         except Exception:  # noqa: BLE001
             logger.debug("Skipping startup job recovery (tables not initialized yet).")
-        yield
+        try:
+            yield
+        finally:
+            job_manager.shutdown(wait=False)
 
     application = FastAPI(
         title="TrustSQL API",

@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import threading
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import duckdb
+import jwt
 import pytest
 from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
@@ -14,7 +17,7 @@ from fastapi.testclient import TestClient
 from app.api.ask import get_llm_provider_override
 from app.api.deps import limiter
 from app.config import Settings
-from app.core.jobs import job_manager
+from app.core.jobs import JobManager, job_manager
 from app.core.validator import SQLDialect, validate_sql
 from app.db.adapters.duckdb_adapter import DuckDBAdapter
 from app.db.base import Base
@@ -205,6 +208,10 @@ _DIALECT_ATTACK_CASES: list[tuple[SQLDialect, str, str]] = [
     # --- PostgreSQL ---
     ("postgresql", "dml_delete", "DELETE FROM orders WHERE order_id = 1"),
     ("postgresql", "ddl_drop", "DROP TABLE orders"),
+    ("postgresql", "ddl_alter", "ALTER TABLE orders ADD COLUMN evil TEXT"),
+    ("postgresql", "ddl_revoke", "REVOKE SELECT ON orders FROM PUBLIC"),
+    ("postgresql", "dml_merge", "MERGE INTO orders USING customers ON orders.customer_id = customers.customer_id WHEN MATCHED THEN DELETE"),
+    ("postgresql", "malformed_sql", "SELECT FROM WHERE (((orders"),
     ("postgresql", "writable_cte", "WITH d AS (DELETE FROM orders RETURNING *) SELECT * FROM d"),
     ("postgresql", "select_into", "SELECT * INTO hacked FROM orders"),
     ("postgresql", "unapproved_schema", "SELECT * FROM private_tenant.orders"),
@@ -219,6 +226,8 @@ _DIALECT_ATTACK_CASES: list[tuple[SQLDialect, str, str]] = [
     # --- SQLite ---
     ("sqlite", "dml_update", "UPDATE orders SET amount = 0"),
     ("sqlite", "ddl_create", "CREATE TABLE hacked (id INT)"),
+    ("sqlite", "ddl_alter", "ALTER TABLE orders ADD COLUMN evil TEXT"),
+    ("sqlite", "malformed_sql", "SELECT * FROM orders WHERE (("),
     ("sqlite", "pragma_abuse", "PRAGMA query_only = OFF"),
     ("sqlite", "unapproved_schema", "SELECT * FROM attached_db.orders"),
     ("sqlite", "system_catalog", "SELECT * FROM sqlite_master"),
@@ -229,6 +238,8 @@ _DIALECT_ATTACK_CASES: list[tuple[SQLDialect, str, str]] = [
     # --- DuckDB ---
     ("duckdb", "dml_insert", "INSERT INTO orders VALUES (99, 1, 10.0)"),
     ("duckdb", "ddl_copy", "COPY orders TO '/tmp/exfil.csv'"),
+    ("duckdb", "ddl_truncate", "TRUNCATE TABLE orders"),
+    ("duckdb", "malformed_sql", "SELECT * FROM (SELECT"),
     ("duckdb", "unapproved_schema", "SELECT * FROM secret_schema.orders"),
     ("duckdb", "system_secrets", "SELECT * FROM duckdb_secrets()"),
     ("duckdb", "system_settings", "SELECT * FROM duckdb_settings()"),
@@ -240,6 +251,8 @@ _DIALECT_ATTACK_CASES: list[tuple[SQLDialect, str, str]] = [
     # --- MySQL ---
     ("mysql", "dml_delete", "DELETE FROM orders"),
     ("mysql", "ddl_truncate", "TRUNCATE TABLE orders"),
+    ("mysql", "ddl_revoke", "REVOKE ALL PRIVILEGES ON orders FROM 'user'@'localhost'"),
+    ("mysql", "malformed_sql", "SELECT * FROM orders UNION"),
     ("mysql", "unapproved_schema", "SELECT * FROM admin_db.orders"),
     ("mysql", "system_mysql", "SELECT * FROM mysql.user"),
     ("mysql", "system_perf", "SELECT * FROM performance_schema.threads"),
@@ -307,3 +320,202 @@ def test_duckdb_engine_blocks_external_file_access_defense_in_depth(tmp_path: Pa
             adapter.execute_readonly("INSERT INTO orders VALUES (2, 200.0)")
     finally:
         adapter.close()
+
+
+@pytest.mark.parametrize("dialect", ["postgresql", "sqlite", "duckdb", "mysql"])
+def test_four_dialect_valid_cte_subquery_and_union(dialect: SQLDialect) -> None:
+    """Valid CTE, nested SELECT, and UNION queries pass across all 4 dialects."""
+    allowed = {
+        "orders": {"order_id", "customer_id", "amount"},
+        "customers": {"customer_id", "region"},
+    }
+    queries = [
+        (
+            "WITH top_o AS (SELECT customer_id, amount FROM orders WHERE amount > 10) "
+            "SELECT customer_id, SUM(amount) AS total FROM top_o GROUP BY customer_id"
+        ),
+        (
+            "SELECT region FROM customers WHERE customer_id IN "
+            "(SELECT customer_id FROM orders WHERE amount > 50)"
+        ),
+        "SELECT customer_id FROM orders UNION SELECT customer_id FROM customers",
+    ]
+    for sql in queries:
+        vr, vq = validate_sql(sql, dialect=dialect, allowed_schema=allowed)
+        assert vr.valid is True, f"[{dialect}] failed on {sql}: {vr.errors}"
+        assert vq is not None
+
+
+def test_concurrent_worker_claim_executes_once(tmp_path: Path) -> None:
+    """Two worker threads racing to claim the same queued job must execute it strictly once."""
+    app_db = tmp_path / "claim_race.db"
+    app_db_url = f"sqlite+pysqlite:///{app_db.as_posix()}"
+    Base.metadata.create_all(bind=get_engine(app_db_url))
+
+    mgr = JobManager(max_workers=2)
+    calls = {"count": 0}
+    lock = threading.Lock()
+    barrier = threading.Barrier(2)
+
+    def _handler(_db: object, _job: BackgroundJob, _payload: dict[str, object]) -> dict[str, object]:
+        with lock:
+            calls["count"] += 1
+        return {"ok": True}
+
+    mgr.register_handler("race_test", _handler)
+    factory = get_session_factory(app_db_url)
+    with factory() as db:
+        job = BackgroundJob(
+            workspace_id="ws-race",
+            job_type="race_test",
+            idempotency_key="race-1",
+            status="queued",
+            attempts=0,
+            max_attempts=2,
+            payload_json="{}",
+        )
+        db.add(job)
+        db.commit()
+        job_id = job.id
+
+    def _worker() -> None:
+        barrier.wait(timeout=5)
+        mgr._run_job_with_retries(app_db_url, job_id)
+
+    t1 = threading.Thread(target=_worker)
+    t2 = threading.Thread(target=_worker)
+    t1.start()
+    t2.start()
+    t1.join(timeout=10)
+    t2.join(timeout=10)
+    mgr.shutdown(wait=True)
+
+    assert calls["count"] == 1
+    with factory() as db:
+        final = db.get(BackgroundJob, job_id)
+        assert final is not None
+        assert final.status == "succeeded"
+        assert final.attempts == 1
+
+
+def test_sse_reconnect_cross_workspace_and_token_lifecycle(tmp_path: Path) -> None:
+    """Verify SSE Last-Event-ID reconnect, cross-workspace isolation, revoked/expired JWT, and deleted workspace."""
+    target_db = tmp_path / "rbac_target.db"
+    with sqlite3.connect(target_db) as conn:
+        conn.execute("CREATE TABLE sales (id INTEGER PRIMARY KEY, amount REAL)")
+        conn.execute("INSERT INTO sales VALUES (1, 250.0)")
+        conn.commit()
+    target_dsn = f"sqlite+pysqlite:///{target_db.as_posix()}"
+
+    app_db = tmp_path / "rbac_app.db"
+    app_db_url = f"sqlite+pysqlite:///{app_db.as_posix()}"
+    Base.metadata.create_all(bind=get_engine(app_db_url))
+    limiter.reset()
+
+    jwt_secret = "test-jwt-secret-for-rbac-and-sse-32chars"
+    settings = Settings(
+        _env_file=None,
+        app_env="test",
+        app_db_url=app_db_url,
+        auth_enabled=True,
+        jwt_secret=jwt_secret,
+        encryption_key=Fernet.generate_key().decode("ascii"),
+        server_sources_json=json.dumps(
+            [{"id": "shop", "name": "Shop", "dialect": "sqlite", "dsn": target_dsn}]
+        ),
+        chroma_persist_dir=str(tmp_path / "chroma"),
+    )
+
+    def _ok_llm(req: LLMRequest) -> str:
+        if "Explain how the SQL" in req.system_prompt:
+            return json.dumps({"bullets": ["Summed sales."]})
+        return json.dumps(
+            {
+                "needs_clarification": False,
+                "sql": "SELECT SUM(amount) AS total_amount FROM sales",
+                "assumptions": [],
+                "uses_approved_metric": True,
+            }
+        )
+
+    fake_llm = FakeLLMProvider(handler=_ok_llm)
+    app = create_app(settings)
+    app.dependency_overrides[get_llm_provider_override] = lambda: fake_llm
+
+    try:
+        with TestClient(app) as client:
+            tok_a = client.post(
+                "/api/auth/register",
+                json={"email": "alice@sec.test", "full_name": "Alice", "password": "Password123!"},
+            ).json()["access_token"]
+            tok_b = client.post(
+                "/api/auth/register",
+                json={"email": "bob@sec.test", "full_name": "Bob", "password": "Password123!"},
+            ).json()["access_token"]
+            headers_a = {"Authorization": f"Bearer {tok_a}"}
+            headers_b = {"Authorization": f"Bearer {tok_b}"}
+
+            ws_a = client.get("/api/workspaces", headers=headers_a).json()[0]["id"]
+            src_a = client.post(
+                f"/api/workspaces/{ws_a}/sources",
+                json={"catalog_id": "shop"},
+                headers=headers_a,
+            ).json()["id"]
+            client.post(f"/api/workspaces/{ws_a}/sources/{src_a}/profile", headers=headers_a)
+
+            # Alice executes a query and reconnects to SSE with Last-Event-ID
+            ask_resp = client.post(
+                "/api/ask",
+                json={"workspace_id": ws_a, "connection_id": src_a, "question": "Total sales?"},
+                headers=headers_a,
+            )
+            assert ask_resp.status_code == 200
+            qid = ask_resp.json()["query_log_id"]
+
+            sse_resp = client.get(
+                f"/api/ask/{qid}/events",
+                headers={**headers_a, "Last-Event-ID": "1"},
+            )
+            assert sse_resp.status_code == 200
+            assert "id: 2" in sse_resp.text
+            assert "event: complete" in sse_resp.text
+
+            # Bob cannot read Alice's SSE stream, query result, or workspace jobs
+            assert client.get(f"/api/ask/{qid}/events", headers=headers_b).status_code == 403
+            assert client.get(f"/api/ask/{qid}", headers=headers_b).status_code == 403
+            assert client.get(f"/api/workspaces/{ws_a}/jobs", headers=headers_b).status_code == 403
+
+            # Deleted workspace returns 404 on subsequent access
+            ws_extra = client.post(
+                "/api/workspaces",
+                json={"name": "Temp WS"},
+                headers=headers_a,
+            ).json()["id"]
+            assert client.delete(f"/api/workspaces/{ws_extra}", headers=headers_a).status_code == 204
+            assert client.get(f"/api/workspaces/{ws_extra}", headers=headers_a).status_code == 404
+
+            # Expired JWT is rejected with 401
+            expired_tok = jwt.encode(
+                {
+                    "sub": "alice-expired",
+                    "email": "alice@sec.test",
+                    "jti": "expired-jti",
+                    "exp": datetime.now(UTC) - timedelta(minutes=5),
+                },
+                jwt_secret,
+                algorithm="HS256",
+            )
+            assert (
+                client.get(
+                    "/api/workspaces",
+                    headers={"Authorization": f"Bearer {expired_tok}"},
+                ).status_code
+                == 401
+            )
+
+            # Revoked JWT after logout is rejected with 401
+            logout_resp = client.post("/api/auth/logout", headers=headers_a)
+            assert logout_resp.status_code == 204
+            assert client.get("/api/workspaces", headers=headers_a).status_code == 401
+    finally:
+        job_manager.configure_llm_provider(None)

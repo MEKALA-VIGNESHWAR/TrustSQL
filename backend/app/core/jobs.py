@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import json
 import logging
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
@@ -28,13 +30,31 @@ class JobManager:
     def __init__(self, max_workers: int = 4) -> None:
         """Initialize worker thread pool and job type handler registry."""
         self._max_workers = max_workers
-        self._executor = ThreadPoolExecutor(
+        self._lock = threading.Lock()
+        self._executor: ThreadPoolExecutor | None = ThreadPoolExecutor(
             max_workers=max_workers, thread_name_prefix="trustsql-worker"
         )
         self._handlers: dict[str, JobHandler] = {}
         self._futures: dict[str, Future[None]] = {}
         self._settings: Settings | None = None
         self._llm_provider: Any | None = None
+
+    def _ensure_executor(self) -> ThreadPoolExecutor:
+        """Return an active ThreadPoolExecutor, recreating it if previously shut down."""
+        with self._lock:
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(
+                    max_workers=self._max_workers, thread_name_prefix="trustsql-worker"
+                )
+            return self._executor
+
+    def shutdown(self, wait: bool = False) -> None:
+        """Gracefully shut down the worker thread pool."""
+        with self._lock:
+            executor = self._executor
+            self._executor = None
+        if executor is not None:
+            executor.shutdown(wait=wait, cancel_futures=False)
 
     def configure_settings(self, settings: Settings) -> None:
         """Bind runtime application settings for background worker handlers."""
@@ -96,7 +116,7 @@ class JobManager:
         db.refresh(job)
 
         if run_async:
-            fut = self._executor.submit(self._run_job_with_retries, app_db_url, job.id)
+            fut = self._ensure_executor().submit(self._run_job_with_retries, app_db_url, job.id)
             self._futures[job.id] = fut
         else:
             self._run_job_with_retries(app_db_url, job.id)
@@ -185,7 +205,9 @@ class JobManager:
 
         for job_id in recovered_ids:
             if run_async:
-                fut = self._executor.submit(self._run_job_with_retries, app_db_url, job_id)
+                fut = self._ensure_executor().submit(
+                    self._run_job_with_retries, app_db_url, job_id
+                )
                 self._futures[job_id] = fut
             else:
                 self._run_job_with_retries(app_db_url, job_id)
@@ -238,22 +260,40 @@ class JobManager:
                     return
 
                 payload = json.loads(job.payload_json or "{}")
-                while job.attempts < job.max_attempts:
-                    db.expire(job)
-                    db.refresh(job)
-                    if job.cancel_requested:
-                        job.status = "cancelled"
-                        job.finished_at = datetime.now(UTC)
-                        db.add(job)
-                        db.commit()
+                while True:
+                    now = datetime.now(UTC)
+                    claim_res: CursorResult[Any] = db.execute(
+                        update(BackgroundJob)
+                        .where(
+                            BackgroundJob.id == job_id,
+                            BackgroundJob.status == "queued",
+                            BackgroundJob.cancel_requested.is_(False),
+                            BackgroundJob.attempts < BackgroundJob.max_attempts,
+                        )
+                        .values(
+                            status="running",
+                            attempts=BackgroundJob.attempts + 1,
+                            started_at=func.coalesce(BackgroundJob.started_at, now),
+                        )
+                    )  # type: ignore[assignment]
+                    db.commit()
+                    if (claim_res.rowcount or 0) != 1:
+                        # Another worker already claimed it, or it was cancelled/completed.
+                        current = db.get(BackgroundJob, job_id)
+                        if (
+                            current is not None
+                            and current.cancel_requested
+                            and current.status == "queued"
+                        ):
+                            current.status = "cancelled"
+                            current.finished_at = datetime.now(UTC)
+                            db.add(current)
+                            db.commit()
                         return
 
-                    job.attempts += 1
-                    job.status = "running"
-                    if job.started_at is None:
-                        job.started_at = datetime.now(UTC)
-                    db.add(job)
-                    db.commit()
+                    job = db.get(BackgroundJob, job_id)
+                    if job is None:
+                        return
 
                     try:
                         result_obj = handler(db, job, payload)
@@ -277,12 +317,19 @@ class JobManager:
                         if job is None:
                             return
                         job.error_message = f"{type(exc).__name__}: {exc}"[:500]
+                        if job.cancel_requested:
+                            job.status = "cancelled"
+                            job.finished_at = datetime.now(UTC)
+                            db.add(job)
+                            db.commit()
+                            return
                         if job.attempts >= job.max_attempts:
                             job.status = "failed"
                             job.finished_at = datetime.now(UTC)
                             db.add(job)
                             db.commit()
                             return
+                        job.status = "queued"
                         db.add(job)
                         db.commit()
                         time.sleep(min(0.2 * job.attempts, 1.0))

@@ -48,6 +48,7 @@ _FORBIDDEN_AST_NODES: tuple[type[exp.Expression], ...] = (
     exp.Create,
     exp.TruncateTable,
     exp.Grant,
+    exp.Revoke,
     exp.Copy,
     exp.Command,
     exp.Set,
