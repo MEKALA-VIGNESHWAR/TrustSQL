@@ -1,6 +1,6 @@
 """Add partial unique index for active background job idempotency.
 
-Revision ID: 0014_background_jobs_active_idempotency
+Revision ID: 0014_active_job_idempotency
 Revises: 0013_jobs_and_scheduled_reports
 Create Date: 2026-12-30
 """
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0014_background_jobs_active_idempotency"
+revision: str = "0014_active_job_idempotency"
 down_revision: str | Sequence[str] | None = "0013_jobs_and_scheduled_reports"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

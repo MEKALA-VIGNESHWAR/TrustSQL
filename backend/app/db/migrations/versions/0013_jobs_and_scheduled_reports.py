@@ -1,7 +1,7 @@
 """Add background_jobs, scheduled_reports, and report_executions tables.
 
 Revision ID: 0013_jobs_and_scheduled_reports
-Revises: 0012_saved_queries_and_dashboards
+Revises: 0012_saved_queries
 Create Date: 2026-12-26
 """
 
@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0013_jobs_and_scheduled_reports"
-down_revision: str | Sequence[str] | None = "0012_saved_queries_and_dashboards"
+down_revision: str | Sequence[str] | None = "0012_saved_queries"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

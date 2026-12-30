@@ -1,6 +1,6 @@
 """Add saved_queries, dashboards, and dashboard_widgets tables.
 
-Revision ID: 0012_saved_queries_and_dashboards
+Revision ID: 0012_saved_queries
 Revises: 0011_workspace_rbac_and_audit
 Create Date: 2026-12-26
 """
@@ -10,7 +10,7 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0012_saved_queries_and_dashboards"
+revision: str = "0012_saved_queries"
 down_revision: str | Sequence[str] | None = "0011_workspace_rbac_and_audit"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None

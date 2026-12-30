@@ -218,7 +218,7 @@ def test_alembic_0012_migration_roundtrip(tmp_path: Path, monkeypatch: pytest.Mo
     alembic_cfg.set_main_option("sqlalchemy.url", db_url)
 
     try:
-        command.upgrade(alembic_cfg, "0012_saved_queries_and_dashboards")
+        command.upgrade(alembic_cfg, "0012_saved_queries")
         command.downgrade(alembic_cfg, "0011_workspace_rbac_and_audit")
         command.upgrade(alembic_cfg, "head")
     finally:

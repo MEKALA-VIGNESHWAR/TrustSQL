@@ -359,7 +359,7 @@ def test_alembic_0013_migration_roundtrip(
 
     try:
         command.upgrade(alembic_cfg, "0013_jobs_and_scheduled_reports")
-        command.downgrade(alembic_cfg, "0012_saved_queries_and_dashboards")
+        command.downgrade(alembic_cfg, "0012_saved_queries")
         command.upgrade(alembic_cfg, "head")
     finally:
         get_settings.cache_clear()
