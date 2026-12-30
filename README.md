@@ -92,7 +92,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete backend/fronte
 | :--- | :--- |
 | **Backend** | Python 3.11+, FastAPI `0.165`, Uvicorn, Pydantic v2, pydantic-settings, SQLAlchemy `2.0`, Alembic |
 | **Connectors & SQL** | `psycopg` v3 (PostgreSQL 16), `sqlite3`, `duckdb` `2.0`, `pymysql` `1.2`, SQLGlot `30.38` |
-| **Retrieval & AI** | Anthropic SDK, Ollama HTTP provider, ChromaDB `1.5`, Sentence Transformers (`all-MiniLM-L6-v2`), NetworkX `3.6`, scikit-learn |
+| **Retrieval & AI** | Anthropic SDK, Ollama HTTP provider, ChromaDB `1.5`, Sentence Transformers (`all-MiniLM-L6-v2`), NetworkX `3.6.1`, scikit-learn |
 | **Ingestion** | Pandas `3.1`, OpenPyXL `3.1`, `python-multipart` |
 | **Security & Ops** | `argon2-cffi`, `PyJWT`, `cryptography` (Fernet), `slowapi`, OpenTelemetry SDK, Prometheus exposition (`/api/metrics`), Bandit, `pip-audit` |
 | **Frontend** | React `18`, TypeScript `5.9`, Vite `5`, Tailwind CSS, Radix UI, TanStack Query/Table/Virtual, Recharts, CodeMirror 6 |
