@@ -120,9 +120,24 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
       textareaRef.current.style.height = "auto";
     }
 
+    const previousAnswered = [...thread]
+      .reverse()
+      .find(
+        (t) =>
+          t.connection_id === selectedSourceId &&
+          t.response?.status === "answered" &&
+          t.response.query_log_id
+      );
+
     try {
       const response = await submitAskQuestion(
-        { question: trimmed, connection_id: selectedSourceId },
+        {
+          question: trimmed,
+          connection_id: selectedSourceId,
+          ...(previousAnswered?.response?.query_log_id
+            ? { parent_query_id: previousAnswered.response.query_log_id }
+            : {}),
+        },
         {
           signal: controller.signal,
           onStage: (stage) => {

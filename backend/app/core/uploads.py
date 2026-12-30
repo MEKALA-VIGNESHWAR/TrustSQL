@@ -86,6 +86,13 @@ def detect_header_row(rows: list[list[Any]], scan_rows: int = 5) -> int:
     return best_idx
 
 
+def neutralize_formula_cell(value: Any) -> Any:
+    """Neutralize spreadsheet formula-injection prefixes on exported string cells."""
+    if isinstance(value, str) and value and value[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return "'" + value
+    return value
+
+
 def _is_text_series(series: pd.Series) -> bool:
     """Return True for object/string dtypes (incl. pandas' new ``str`` dtype)."""
     return series.dtype == object or str(series.dtype) in ("string", "str")
@@ -603,14 +610,15 @@ def _parse_json_records(
             status_code=413,
         )
 
-    normalized = [
-        {
-            str(k): json.dumps(v) if isinstance(v, (dict, list)) else v
-            for k, v in rec.items()
-        }
-        for rec in records
-    ]
-    return pd.DataFrame(normalized)
+    # Flatten nested JSON objects into queryable columns (e.g., customer.city -> customer_city)
+    # while keeping embedded lists cleanly JSON-serialized.
+    flat_df = pd.json_normalize(records, sep="_", max_level=3)
+    for col in flat_df.columns:
+        if flat_df[col].dtype == object:
+            flat_df[col] = flat_df[col].map(
+                lambda v: json.dumps(v) if isinstance(v, (dict, list)) else v
+            )
+    return flat_df
 
 
 def build_quality_profile(df: pd.DataFrame) -> DatasetQualityProfile:

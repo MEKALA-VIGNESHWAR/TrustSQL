@@ -253,3 +253,24 @@ export async function submitAskClarification(
 
   return (await response.json()) as AskResponse;
 }
+
+export async function downloadAskExport(
+  queryId: string,
+  format: "csv" | "xlsx" | "sql"
+): Promise<void> {
+  const res = await fetch(
+    `/api/ask/${encodeURIComponent(queryId)}/export?format=${encodeURIComponent(format)}`,
+    { headers: authHeaders() }
+  );
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { message?: string };
+    throw new Error(err.message || `Export failed (${res.status}).`);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `trustsql_${queryId.slice(0, 12)}.${format}`;
+  a.click();
+  URL.revokeObjectURL(url);
+}

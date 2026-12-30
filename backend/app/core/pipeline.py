@@ -245,6 +245,31 @@ def _is_cancelled(db: Session, query_id: str) -> bool:
     return bool(row and row.cancelled)
 
 
+def _build_cancelled_response(
+    query_log_id: str,
+    *,
+    reproducibility: dict[str, str] | None = None,
+    started: float | None = None,
+    stage_timings: dict[str, float] | None = None,
+) -> AskResponse:
+    """Construct a consistent terminal AskResponse for a cancelled query."""
+    elapsed = round((time.perf_counter() - started) * 1000, 2) if started is not None else 0.0
+    return AskResponse(
+        status="error",
+        query_log_id=query_log_id,
+        error_code="CANCELLED",
+        error_message="Query was cancelled by user.",
+        current_stage="done",
+        reproducibility=reproducibility,
+        timing=AskTiming(
+            latency_ms=elapsed,
+            tokens=0,
+            cost_usd=0.0,
+            stage_timings_ms=dict(stage_timings or {}),
+        ),
+    )
+
+
 def _persist_final_response(
     db: Session,
     qlog: QueryLog,
@@ -255,7 +280,27 @@ def _persist_final_response(
     cost_usd: float = 0.0,
     dialect: str = "postgresql",
 ) -> AskResponse:
-    """Persist final AskResponse, status, and metrics onto QueryLog."""
+    """Persist final AskResponse, status, and metrics onto QueryLog.
+
+    Race-condition guard: if `qlog.cancelled` was set concurrently by `/cancel`,
+    never overwrite the cancelled state with `answered` or `abstained`.
+    """
+    db.expire(qlog)
+    fresh = db.get(QueryLog, qlog.id)
+    if fresh is not None and fresh.cancelled and response.error_code != "CANCELLED":
+        cancelled_resp = _build_cancelled_response(
+            qlog.id,
+            reproducibility=response.reproducibility,
+            stage_timings=response.timing.stage_timings_ms if response.timing else None,
+        )
+        metrics_registry.record_ask_outcome(status="cancelled", dialect=dialect)
+        fresh.status = "error"
+        fresh.current_stage = "done"
+        fresh.response_json = cancelled_resp.model_dump_json()
+        db.add(fresh)
+        db.commit()
+        return cancelled_resp
+
     metrics_registry.record_ask_outcome(status=response.status, dialect=dialect)
     qlog.status = response.status
     qlog.current_stage = "done"
@@ -283,6 +328,7 @@ async def run_ask_pipeline(
     query_log: QueryLog | None = None,
     clarification_answer: str | None = None,
     resolved_clarification: bool = False,
+    parent_query_id: str | None = None,
 ) -> AskResponse:
     """Execute the full TrustSQL Ask pipeline with validation, ranking, and persistence."""
     started = time.perf_counter()
@@ -332,11 +378,23 @@ async def run_ask_pipeline(
         "fast_model": settings.llm_model_fast,
     }
 
-    effective_question = (
-        f"{question}\nClarification: {clarification_answer}"
-        if clarification_answer
-        else question
-    )
+    effective_question = question.strip()
+    if parent_query_id:
+        parent_log = db.scalar(
+            select(QueryLog).where(
+                QueryLog.id == parent_query_id,
+                QueryLog.workspace_id == workspace_id,
+                QueryLog.source_id == source.id,
+            )
+        )
+        if parent_log is not None and parent_log.final_sql:
+            effective_question = (
+                f"{effective_question}\n"
+                f"Follow-up context (previous question: {parent_log.question}; "
+                f"previous SQL: {parent_log.final_sql})"
+            )
+    if clarification_answer:
+        effective_question = f"{effective_question}\nClarification: {clarification_answer}"
     norm_q = normalize_question(effective_question)
 
     if query_log is None:
@@ -628,6 +686,19 @@ async def run_ask_pipeline(
         finally:
             ret_cm.__exit__(None, None, None)
 
+        if _is_cancelled(db, query_log.id):
+            return _persist_final_response(
+                db,
+                query_log,
+                _build_cancelled_response(
+                    query_log.id,
+                    reproducibility=repro,
+                    started=started,
+                    stage_timings=stage_timings,
+                ),
+                dialect=dialect,
+            )
+
         # Stage 3-5: Writing query, Safety checks, Running
         _update_stage(db, query_log, "writing_query")
         provider = llm_provider or build_llm_provider(settings)
@@ -677,6 +748,22 @@ async def run_ask_pipeline(
 
     for st_key, st_val in gen.stage_timings_ms.items():
         stage_timings[st_key] = round(stage_timings.get(st_key, 0.0) + st_val, 2)
+
+    if _is_cancelled(db, query_log.id):
+        return _persist_final_response(
+            db,
+            query_log,
+            _build_cancelled_response(
+                query_log.id,
+                reproducibility=repro,
+                started=started,
+                stage_timings=stage_timings,
+            ),
+            tokens_in=gen.total_tokens_in,
+            tokens_out=gen.total_tokens_out,
+            cost_usd=gen.total_cost_usd,
+            dialect=dialect,
+        )
 
     if gen.needs_clarification and not resolved_clarification and gen.clarification_question:
         opts = [
@@ -876,6 +963,22 @@ async def run_ask_pipeline(
             db,
             query_log,
             resp,
+            tokens_in=gen.total_tokens_in,
+            tokens_out=gen.total_tokens_out,
+            cost_usd=gen.total_cost_usd,
+            dialect=dialect,
+        )
+
+    if _is_cancelled(db, query_log.id):
+        return _persist_final_response(
+            db,
+            query_log,
+            _build_cancelled_response(
+                query_log.id,
+                reproducibility=repro,
+                started=started,
+                stage_timings=stage_timings,
+            ),
             tokens_in=gen.total_tokens_in,
             tokens_out=gen.total_tokens_out,
             cost_usd=gen.total_cost_usd,

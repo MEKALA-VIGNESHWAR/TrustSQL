@@ -1092,7 +1092,10 @@ def validate_sql(
         if next(tree.find_all(forbidden_type), None) is not None:
             errors.append(f"Forbidden SQL operation detected: {forbidden_type.__name__}.")
 
-    if isinstance(tree, exp.Select) and tree.args.get("into") is not None:
+    if (
+        (isinstance(tree, exp.Select) and tree.args.get("into") is not None)
+        or next(tree.find_all(exp.Into), None) is not None
+    ):
         errors.append("SELECT ... INTO is blocked.")
 
     # Recursive CTE guard

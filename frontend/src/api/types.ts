@@ -107,6 +107,8 @@ export interface AskRequest {
   connection_id: string;
   /** Required by the backend; injected by the API client in live mode. */
   workspace_id?: string;
+  /** Optional prior answered query_log_id for conversational follow-up context. */
+  parent_query_id?: string;
 }
 
 export interface AskClarifyRequest {

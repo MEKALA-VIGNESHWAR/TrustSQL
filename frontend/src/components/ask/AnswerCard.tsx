@@ -22,6 +22,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { downloadAskExport, isMockModeEnabled } from "@/api/ask";
 import { saveAnswerToDashboard, type WidgetType } from "@/api/dashboards";
 import type {
   AskClarifyRequest,
@@ -656,9 +657,7 @@ function AnswerCardInner({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() =>
-              notify("SQL correction editor opens in Details (U5).")
-            }
+            onClick={handleOpenDetails}
           >
             <Wrench className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>Fix answer</span>
@@ -674,6 +673,38 @@ function AnswerCardInner({
             <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>Export CSV</span>
           </Button>
+          {!isMockModeEnabled() && res.answer && res.answer.rows.length > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                void downloadAskExport(res.query_log_id, "xlsx")
+                  .then(() => notify("Exported Excel (.xlsx).", "success"))
+                  .catch((e) =>
+                    notify(e instanceof Error ? e.message : "Excel export failed.")
+                  )
+              }
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>Excel</span>
+            </Button>
+          ) : null}
+          {!isMockModeEnabled() && res.sql ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                void downloadAskExport(res.query_log_id, "sql")
+                  .then(() => notify("Exported SQL file.", "success"))
+                  .catch((e) =>
+                    notify(e instanceof Error ? e.message : "SQL export failed.")
+                  )
+              }
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>SQL</span>
+            </Button>
+          ) : null}
           <Button
             variant={item.pinned ? "secondary" : "ghost"}
             size="sm"

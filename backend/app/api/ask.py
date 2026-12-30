@@ -3,23 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+import csv
+import io
 import json
+import time
 from collections.abc import AsyncIterator
-from typing import Annotated
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request, Response, status
 from fastapi.responses import StreamingResponse
+from openpyxl import Workbook  # type: ignore[import-untyped]
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, limiter
 from app.config import Settings, get_settings
 from app.core.audit import record_audit_event
+from app.core.cache import normalize_question
 from app.core.errors import AppError
 from app.core.permissions import WorkspaceRole, require_workspace_role
 from app.core.pipeline import run_ask_pipeline
-from app.db.models import Clarification, QueryLog, User, Workspace
-from app.db.session import get_db
+from app.core.uploads import neutralize_formula_cell
+from app.core.usage import enforce_usage_quotas
+from app.db.models import Clarification, DataSource, QueryLog, User, Workspace
+from app.db.session import get_db, get_session_factory
 from app.llm import LLMProvider
 from app.schemas.ask import (
     AskClarifyRequest,
@@ -114,6 +121,7 @@ async def ask_question(
         source_id=payload.connection_id,
         question=payload.question,
         llm_provider=llm_override,
+        parent_query_id=payload.parent_query_id,
     )
     _audit_ask_outcome(
         db,
@@ -122,6 +130,80 @@ async def ask_question(
         resp=resp,
     )
     return resp
+
+
+@router.post("/jobs", response_model=AskResponse, status_code=status.HTTP_202_ACCEPTED)
+@limiter.limit("30/minute")
+async def create_async_ask_job(
+    request: Request,
+    payload: AskRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+    llm_override: Annotated[LLMProvider | None, Depends(get_llm_provider_override)],
+) -> AskResponse:
+    """Create a persisted Ask query job immediately and execute asynchronously (ANALYST+)."""
+    del request
+    _require_workspace_access(db, payload.workspace_id, current_user, min_role="ANALYST")
+    enforce_usage_quotas(db, workspace_id=payload.workspace_id, settings=settings)
+
+    src = db.scalar(
+        select(DataSource).where(
+            DataSource.id == payload.connection_id,
+            DataSource.workspace_id == payload.workspace_id,
+        )
+    )
+    if src is None:
+        raise AppError(
+            code="SOURCE_NOT_FOUND",
+            message="Data source not found in this workspace.",
+            status_code=404,
+        )
+
+    qlog = QueryLog(
+        workspace_id=payload.workspace_id,
+        source_id=src.id,
+        question=payload.question.strip(),
+        normalized_question=normalize_question(payload.question),
+        status="running",
+        current_stage="understanding",
+    )
+    db.add(qlog)
+    db.commit()
+    db.refresh(qlog)
+
+    query_id = qlog.id
+    actor_email = current_user.email
+
+    async def _run_in_background() -> None:
+        factory = get_session_factory(settings.app_db_url)
+        with factory() as bg_db:
+            bg_qlog = bg_db.get(QueryLog, query_id)
+            if bg_qlog is None or bg_qlog.cancelled:
+                return
+            resp = await run_ask_pipeline(
+                bg_db,
+                settings=settings,
+                workspace_id=payload.workspace_id,
+                source_id=payload.connection_id,
+                question=payload.question,
+                llm_provider=llm_override,
+                query_log=bg_qlog,
+                parent_query_id=payload.parent_query_id,
+            )
+            _audit_ask_outcome(
+                bg_db,
+                workspace_id=payload.workspace_id,
+                actor=actor_email,
+                resp=resp,
+            )
+
+    asyncio.create_task(_run_in_background())
+    return AskResponse(
+        status="running",
+        query_log_id=query_id,
+        current_stage="understanding",
+    )
 
 
 @router.post("/clarify", response_model=AskResponse)
@@ -213,15 +295,21 @@ def get_ask_state(
 @router.get("/{query_id}/events")
 async def stream_ask_events(
     query_id: str,
+    request: Request,
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> StreamingResponse:
-    """Stream SSE stage events for an Ask query until it reaches a terminal state (VIEWER+)."""
+    """Stream SSE stage transitions, heartbeats, and terminal result until done (VIEWER+)."""
     qlog = _get_accessible_query_log(db, query_id, current_user, min_role="VIEWER")
 
     async def _event_gen() -> AsyncIterator[str]:
         last_stage = ""
-        for _ in range(30):
+        last_heartbeat = time.monotonic()
+        deadline = time.monotonic() + 180.0
+
+        while time.monotonic() < deadline:
+            if await request.is_disconnected():
+                break
             db.expire_all()
             current = db.get(QueryLog, qlog.id)
             if current is None:
@@ -237,10 +325,110 @@ async def stream_ask_events(
                 )
                 yield f"event: stage\ndata: {payload}\n\n"
             if current.status != "running":
+                terminal_event = "error" if current.status in ("error", "blocked") else "complete"
+                final_payload = (
+                    current.response_json
+                    if current.response_json and current.response_json != "{}"
+                    else json.dumps(
+                        {
+                            "query_log_id": current.id,
+                            "status": current.status,
+                            "current_stage": current.current_stage,
+                        }
+                    )
+                )
+                yield f"event: {terminal_event}\ndata: {final_payload}\n\n"
                 break
-            await asyncio.sleep(0.1)
+            if time.monotonic() - last_heartbeat >= 5.0:
+                last_heartbeat = time.monotonic()
+                yield ": heartbeat\n\n"
+            await asyncio.sleep(0.15)
 
-    return StreamingResponse(_event_gen(), media_type="text/event-stream")
+    return StreamingResponse(
+        _event_gen(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.get("/{query_id}/export")
+def export_ask_result(
+    query_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+    export_format: Annotated[Literal["csv", "xlsx", "sql"], Query(alias="format")] = "csv",
+) -> Response:
+    """Export an authorized query result as formula-safe CSV, Excel (.xlsx), or SQL (VIEWER+)."""
+    qlog = _get_accessible_query_log(db, query_id, current_user, min_role="VIEWER")
+    if not qlog.response_json or qlog.response_json == "{}":
+        raise AppError(
+            code="EXPORT_NOT_READY",
+            message="Query has not completed yet.",
+            status_code=400,
+        )
+
+    resp = AskResponse.model_validate_json(qlog.response_json)
+    safe_id = qlog.id[:12]
+
+    if export_format == "sql":
+        if not resp.sql:
+            raise AppError(
+                code="NO_SQL_AVAILABLE",
+                message="This query has no validated SQL to export.",
+                status_code=400,
+            )
+        sql_doc = (
+            f"-- TrustSQL Export (query_id={qlog.id})\n"
+            f"-- Question: {qlog.question.replace(chr(10), ' ')}\n\n"
+            f"{resp.sql.rstrip(';')};\n"
+        )
+        return Response(
+            content=sql_doc.encode("utf-8"),
+            media_type="text/plain; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="trustsql_{safe_id}.sql"'},
+        )
+
+    if resp.answer is None or not resp.answer.columns:
+        raise AppError(
+            code="NO_DATA_TO_EXPORT",
+            message="This query returned no tabular data to export.",
+            status_code=400,
+        )
+
+    columns = resp.answer.columns
+    rows = resp.answer.rows
+
+    if export_format == "csv":
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow([neutralize_formula_cell(c) for c in columns])
+        for row in rows:
+            writer.writerow([neutralize_formula_cell(row.get(c)) for c in columns])
+        return Response(
+            content=buf.getvalue().encode("utf-8"),
+            media_type="text/csv; charset=utf-8",
+            headers={"Content-Disposition": f'attachment; filename="trustsql_{safe_id}.csv"'},
+        )
+
+    # Excel (.xlsx) export
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    ws.title = "TrustSQL Result"
+    ws.append([neutralize_formula_cell(c) for c in columns])
+    for row in rows:
+        ws.append([neutralize_formula_cell(row.get(c)) for c in columns])
+    out = io.BytesIO()
+    wb.save(out)
+    return Response(
+        content=out.getvalue(),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="trustsql_{safe_id}.xlsx"'},
+    )
 
 
 @router.post("/{query_id}/cancel", response_model=CancelResponse)
@@ -249,12 +437,20 @@ def cancel_ask_query(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> CancelResponse:
-    """Mark an in-flight query as cancelled (ANALYST+)."""
+    """Mark an in-flight query as cancelled without allowing completion overwrite (ANALYST+)."""
     qlog = _get_accessible_query_log(db, query_id, current_user, min_role="ANALYST")
     qlog.cancelled = True
     if qlog.status == "running":
         qlog.status = "error"
         qlog.current_stage = "done"
+        cancelled_payload = AskResponse(
+            status="error",
+            query_log_id=qlog.id,
+            error_code="CANCELLED",
+            error_message="Query was cancelled by user.",
+            current_stage="done",
+        )
+        qlog.response_json = cancelled_payload.model_dump_json()
     db.add(qlog)
     db.commit()
     return CancelResponse(

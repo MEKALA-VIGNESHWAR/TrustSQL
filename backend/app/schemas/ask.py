@@ -17,11 +17,12 @@ ChartHint = Literal["kpi", "line", "bar", "table"]
 
 
 class AskRequest(BaseModel):
-    """Request payload for POST /api/ask."""
+    """Request payload for POST /api/ask and POST /api/ask/jobs."""
 
     workspace_id: str = Field(..., min_length=1)
     connection_id: str = Field(..., min_length=1)
     question: str = Field(..., min_length=1, max_length=2000)
+    parent_query_id: str | None = Field(default=None, max_length=64)
 
 
 class AskClarifyRequest(BaseModel):
