@@ -519,3 +519,130 @@ def test_sse_reconnect_cross_workspace_and_token_lifecycle(tmp_path: Path) -> No
             assert client.get("/api/workspaces", headers=headers_a).status_code == 401
     finally:
         job_manager.configure_llm_provider(None)
+
+
+def test_durable_job_idempotency_shutdown_and_failed_query_log_cleanup(tmp_path: Path) -> None:
+    """Verify duplicate submission idempotency, graceful shutdown, and failed jobs never strand QueryLog in 'running'."""
+    app_db = tmp_path / "durable_edge.db"
+    app_db_url = f"sqlite+pysqlite:///{app_db.as_posix()}"
+    Base.metadata.create_all(bind=get_engine(app_db_url))
+
+    mgr = JobManager(max_workers=2)
+    factory = get_session_factory(app_db_url)
+
+    def _always_fail(
+        _db: object, _job: BackgroundJob, _payload: dict[str, object]
+    ) -> dict[str, object]:
+        raise RuntimeError("Simulated permanent worker crash")
+
+    from app.api.ask import _handle_ask_query_job_failure
+
+    mgr.register_handler("ask_query", _always_fail)
+    mgr.register_failure_handler("ask_query", _handle_ask_query_job_failure)
+
+    with factory() as db:
+        # 1. Idempotency: duplicate enqueue with same key returns the exact same job
+        qlog_idem = QueryLog(
+            workspace_id="ws-edge",
+            source_id="src-edge",
+            question="Idempotent question",
+            normalized_question="idempotent question",
+            status="running",
+            current_stage="understanding",
+        )
+        db.add(qlog_idem)
+        db.commit()
+        db.refresh(qlog_idem)
+
+        first = mgr.enqueue(
+            db,
+            app_db_url=app_db_url,
+            workspace_id="ws-edge",
+            job_type="ask_query",
+            payload={"query_log_id": qlog_idem.id},
+            idempotency_key=f"ask:{qlog_idem.id}",
+            max_attempts=2,
+            run_async=False,
+        )
+        # Job failed after 2 attempts -> QueryLog must NOT remain 'running'
+        assert first.status == "failed"
+        assert first.attempts == 2
+        db.expire_all()
+        updated_qlog = db.get(QueryLog, qlog_idem.id)
+        assert updated_qlog is not None
+        assert updated_qlog.status == "error"
+        assert updated_qlog.current_stage == "done"
+        assert "JOB_FAILED" in (updated_qlog.response_json or "")
+
+        # 2. Active idempotency deduplication when queued
+        qlog_dup = QueryLog(
+            workspace_id="ws-edge",
+            source_id="src-edge",
+            question="Dup question",
+            normalized_question="dup question",
+            status="running",
+            current_stage="understanding",
+        )
+        db.add(qlog_dup)
+        db.flush()
+        queued_existing = BackgroundJob(
+            workspace_id="ws-edge",
+            job_type="ask_query",
+            idempotency_key="ask:dup-key",
+            status="queued",
+            attempts=0,
+            max_attempts=2,
+            payload_json=json.dumps({"query_log_id": qlog_dup.id}),
+        )
+        db.add(queued_existing)
+        db.commit()
+
+        dup = mgr.enqueue(
+            db,
+            app_db_url=app_db_url,
+            workspace_id="ws-edge",
+            job_type="ask_query",
+            payload={"query_log_id": qlog_dup.id},
+            idempotency_key="ask:dup-key",
+            max_attempts=2,
+            run_async=True,
+        )
+        assert dup.id == queued_existing.id
+
+        # 3. Exhausted abandoned job recovered on startup also transitions QueryLog out of 'running'
+        qlog_exhausted = QueryLog(
+            workspace_id="ws-edge",
+            source_id="src-edge",
+            question="Exhausted restart question",
+            normalized_question="exhausted restart question",
+            status="running",
+            current_stage="writing_query",
+        )
+        db.add(qlog_exhausted)
+        db.flush()
+        exhausted_job = BackgroundJob(
+            workspace_id="ws-edge",
+            job_type="ask_query",
+            idempotency_key="ask:exhausted-cleanup",
+            status="running",
+            attempts=2,
+            max_attempts=2,
+            payload_json=json.dumps({"query_log_id": qlog_exhausted.id}),
+        )
+        db.add(exhausted_job)
+        db.commit()
+        exhausted_qlog_id = qlog_exhausted.id
+
+    mgr.recover_unfinished_jobs(app_db_url, run_async=False)
+    with factory() as db:
+        exh_qlog = db.get(QueryLog, exhausted_qlog_id)
+        assert exh_qlog is not None
+        assert exh_qlog.status == "error"
+        assert "JOB_FAILED" in (exh_qlog.response_json or "")
+
+    # 4. Graceful shutdown + lazy pool re-initialization
+    mgr.shutdown(wait=True)
+    assert mgr._executor is None
+    recreated = mgr._ensure_executor()
+    assert recreated is not None
+    mgr.shutdown(wait=True)

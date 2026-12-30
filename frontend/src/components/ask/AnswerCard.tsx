@@ -339,7 +339,9 @@ function AnswerCardInner({
     );
   }
 
-  if (res.status === "error") {
+  if (res.status === "error" || res.status === "cancelled") {
+    const isCancelled =
+      res.status === "cancelled" || res.error_code === "CANCELLED";
     const handleCopyReqId = async () => {
       try {
         await navigator.clipboard.writeText(res.query_log_id);
@@ -364,10 +366,13 @@ function AnswerCardInner({
           />
           <div className="flex-1">
             <h2 className="text-lead font-semibold text-text">
-              Could not complete this query
+              {isCancelled ? "Query cancelled" : "Could not complete this query"}
             </h2>
             <p className="mt-1 text-small text-text-muted">
-              {res.error_message ?? "An unexpected service error occurred."}
+              {res.error_message ??
+                (isCancelled
+                  ? "This query was cancelled before completion."
+                  : "An unexpected service error occurred.")}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button

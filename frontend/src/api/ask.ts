@@ -157,7 +157,201 @@ export async function resolveConnectionId(
 
 interface AskClientOptions {
   onStage?: (stage: AskStageId) => void;
+  onQueryCreated?: (queryLogId: string) => void;
   signal?: AbortSignal;
+  pollIntervalMs?: number;
+}
+
+const VALID_ASK_STAGES: ReadonlySet<string> = new Set<AskStageId>([
+  "understanding",
+  "finding_data",
+  "writing_query",
+  "safety_checks",
+  "running",
+]);
+
+function isAskStageId(value: unknown): value is AskStageId {
+  return typeof value === "string" && VALID_ASK_STAGES.has(value);
+}
+
+function buildErrorResponse(
+  queryLogId: string,
+  errorCode: string,
+  errorMessage: string
+): AskResponse {
+  return {
+    status: "error",
+    query_log_id: queryLogId,
+    answer: null,
+    sql: null,
+    explanation: [],
+    confidence: null,
+    confidence_factors: [],
+    assumptions: [],
+    tables_used: [],
+    clarification: null,
+    warnings: [],
+    timing: null,
+    error_code: errorCode,
+    error_message: errorMessage,
+  };
+}
+
+function sleepWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Aborted", "AbortError"));
+      return;
+    }
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/** Request server-side cancellation of a persisted Ask query and its BackgroundJob. */
+export async function cancelAskQuestion(queryLogId: string): Promise<void> {
+  if (!queryLogId || isMockModeEnabled()) return;
+  try {
+    await fetch(`/api/ask/${encodeURIComponent(queryLogId)}/cancel`, {
+      method: "POST",
+      headers: authHeaders(),
+    });
+  } catch {
+    // Best-effort cancellation: local abort still completes even if network drops
+  }
+}
+
+async function streamAskJobEvents(
+  queryLogId: string,
+  options?: AskClientOptions
+): Promise<AskResponse | null> {
+  const response = await fetch(
+    `/api/ask/${encodeURIComponent(queryLogId)}/events`,
+    {
+      method: "GET",
+      headers: {
+        Accept: "text/event-stream",
+        ...authHeaders(),
+      },
+      signal: options?.signal,
+    }
+  );
+  if (!response.ok || !response.body) {
+    return null;
+  }
+
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split(/\r?\n\r?\n/);
+      buffer = frames.pop() ?? "";
+
+      for (const frame of frames) {
+        if (!frame.trim() || frame.startsWith(":")) continue;
+        let eventName = "message";
+        const dataLines: string[] = [];
+        for (const rawLine of frame.split(/\r?\n/)) {
+          if (rawLine.startsWith("event:")) {
+            eventName = rawLine.slice(6).trim();
+          } else if (rawLine.startsWith("data:")) {
+            dataLines.push(rawLine.slice(5).trim());
+          }
+        }
+        if (dataLines.length === 0) continue;
+        const dataText = dataLines.join("\n");
+        let parsed: Record<string, unknown>;
+        try {
+          parsed = JSON.parse(dataText) as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+
+        if (eventName === "stage") {
+          if (isAskStageId(parsed.stage)) {
+            options?.onStage?.(parsed.stage);
+          }
+          continue;
+        }
+
+        if (
+          eventName === "complete" ||
+          eventName === "error" ||
+          eventName === "cancelled"
+        ) {
+          const resp = parsed as unknown as AskResponse;
+          if (eventName === "cancelled" && resp.status === "running") {
+            return buildErrorResponse(
+              queryLogId,
+              "CANCELLED",
+              "Query was cancelled by user."
+            );
+          }
+          return resp;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return null;
+}
+
+async function pollAskJobUntilDone(
+  queryLogId: string,
+  options?: AskClientOptions
+): Promise<AskResponse> {
+  const intervalMs = options?.pollIntervalMs ?? 300;
+  const deadline = Date.now() + 180_000;
+
+  while (Date.now() < deadline) {
+    if (options?.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    const response = await fetch(`/api/ask/${encodeURIComponent(queryLogId)}`, {
+      method: "GET",
+      headers: authHeaders(),
+      signal: options?.signal,
+    });
+    if (!response.ok) {
+      const errBody = (await response.json().catch(() => ({}))) as {
+        code?: string;
+        message?: string;
+      };
+      return buildErrorResponse(
+        queryLogId,
+        errBody.code || `HTTP_${response.status}`,
+        errBody.message || `Failed to fetch query status (${response.status}).`
+      );
+    }
+    const data = (await response.json()) as AskResponse;
+    if (isAskStageId(data.current_stage)) {
+      options?.onStage?.(data.current_stage);
+    }
+    if (data.status !== "running") {
+      return data;
+    }
+    await sleepWithAbort(intervalMs, options?.signal);
+  }
+
+  return buildErrorResponse(
+    queryLogId,
+    "POLL_TIMEOUT",
+    "Timed out waiting for the background query job to finish."
+  );
 }
 
 export async function submitAskQuestion(
@@ -172,7 +366,7 @@ export async function submitAskQuestion(
 
   const workspaceId = req.workspace_id ?? (await resolveWorkspaceId());
   const connectionId = await resolveConnectionId(workspaceId, req.connection_id);
-  const response = await fetch("/api/ask", {
+  const response = await fetch("/api/ask/jobs", {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({
@@ -189,30 +383,55 @@ export async function submitAskQuestion(
       message?: string;
       request_id?: string;
     };
-    return {
-      status: "error",
-      query_log_id: errBody.request_id || `err_${Date.now().toString(36)}`,
-      answer: null,
-      sql: null,
-      explanation: [],
-      confidence: null,
-      confidence_factors: [],
-      assumptions: [],
-      tables_used: [],
-      clarification: null,
-      warnings: [],
-      timing: null,
-      error_code: errBody.code || `HTTP_${response.status}`,
-      error_message:
-        errBody.message || `Request failed with status ${response.status}.`,
-    };
+    return buildErrorResponse(
+      errBody.request_id || `err_${Date.now().toString(36)}`,
+      errBody.code || `HTTP_${response.status}`,
+      errBody.message || `Request failed with status ${response.status}.`
+    );
   }
 
-  const data = (await response.json()) as AskResponse;
-  if (data.current_stage) {
-    options?.onStage?.(data.current_stage);
+  const jobInit = (await response.json()) as AskResponse;
+  const queryLogId = jobInit.query_log_id;
+  if (isAskStageId(jobInit.current_stage)) {
+    options?.onStage?.(jobInit.current_stage);
   }
-  return data;
+  if (queryLogId) {
+    options?.onQueryCreated?.(queryLogId);
+  }
+  if (jobInit.status !== "running" || !queryLogId) {
+    return jobInit;
+  }
+
+  let serverCancelSent = false;
+  const onAbort = () => {
+    if (!serverCancelSent) {
+      serverCancelSent = true;
+      void cancelAskQuestion(queryLogId);
+    }
+  };
+  if (options?.signal?.aborted) {
+    onAbort();
+    throw new DOMException("Aborted", "AbortError");
+  }
+  options?.signal?.addEventListener("abort", onAbort, { once: true });
+
+  try {
+    try {
+      const sseResult = await streamAskJobEvents(queryLogId, options);
+      if (sseResult !== null) {
+        return sseResult;
+      }
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw err;
+      }
+      // Fall back to polling if SSE stream fails or disconnects mid-flight
+    }
+
+    return await pollAskJobUntilDone(queryLogId, options);
+  } finally {
+    options?.signal?.removeEventListener("abort", onAbort);
+  }
 }
 
 export async function submitAskClarification(

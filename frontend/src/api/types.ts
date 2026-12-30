@@ -1,9 +1,11 @@
 export type AskStatus =
+  | "running"
   | "answered"
   | "needs_clarification"
   | "abstained"
   | "blocked"
-  | "error";
+  | "error"
+  | "cancelled";
 
 export type ConfidenceLabel = "high" | "medium" | "low";
 

@@ -22,6 +22,7 @@ from app.db.session import get_session_factory
 logger = logging.getLogger("trustsql.jobs")
 
 JobHandler = Callable[[Session, BackgroundJob, dict[str, Any]], dict[str, Any]]
+JobFailureHandler = Callable[[Session, BackgroundJob, dict[str, Any], str], None]
 
 
 class JobManager:
@@ -35,6 +36,7 @@ class JobManager:
             max_workers=max_workers, thread_name_prefix="trustsql-worker"
         )
         self._handlers: dict[str, JobHandler] = {}
+        self._failure_handlers: dict[str, JobFailureHandler] = {}
         self._futures: dict[str, Future[None]] = {}
         self._settings: Settings | None = None
         self._llm_provider: Any | None = None
@@ -75,6 +77,30 @@ class JobManager:
     def register_handler(self, job_type: str, handler: JobHandler) -> None:
         """Register an execution handler for `job_type`."""
         self._handlers[job_type] = handler
+
+    def register_failure_handler(
+        self, job_type: str, handler: JobFailureHandler
+    ) -> None:
+        """Register a terminal failure callback invoked when `job_type` permanently fails."""
+        self._failure_handlers[job_type] = handler
+
+    def _notify_permanent_failure(
+        self, db: Session, job: BackgroundJob, error_message: str
+    ) -> None:
+        """Invoke the registered failure handler (if any) without raising."""
+        fail_cb = self._failure_handlers.get(job.job_type)
+        if fail_cb is None:
+            return
+        try:
+            payload = json.loads(job.payload_json or "{}")
+            fail_cb(db, job, payload, error_message)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Failure handler for job %s (%s) raised %s",
+                job.id,
+                job.job_type,
+                type(exc).__name__,
+            )
 
     def enqueue(
         self,
@@ -196,6 +222,7 @@ class JobManager:
                     )
                     job.finished_at = datetime.now(UTC)
                     db.add(job)
+                    self._notify_permanent_failure(db, job, job.error_message)
                     continue
 
                 job.status = "queued"
@@ -327,6 +354,7 @@ class JobManager:
                             job.status = "failed"
                             job.finished_at = datetime.now(UTC)
                             db.add(job)
+                            self._notify_permanent_failure(db, job, job.error_message)
                             db.commit()
                             return
                         job.status = "queued"

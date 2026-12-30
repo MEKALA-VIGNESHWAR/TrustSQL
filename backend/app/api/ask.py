@@ -196,7 +196,35 @@ def _handle_ask_query_job(
     return {"query_log_id": resp.query_log_id, "status": resp.status}
 
 
+def _handle_ask_query_job_failure(
+    db: Session,
+    job: BackgroundJob,
+    payload: dict[str, object],
+    error_message: str,
+) -> None:
+    """Ensure a permanently failed ask_query job never leaves QueryLog stuck in 'running'."""
+    del job
+    query_id = str(payload.get("query_log_id", ""))
+    if not query_id:
+        return
+    qlog = db.get(QueryLog, query_id)
+    if qlog is None or qlog.status != "running":
+        return
+    qlog.status = "error"
+    qlog.current_stage = "done"
+    failed_resp = AskResponse(
+        status="error",
+        query_log_id=qlog.id,
+        error_code="JOB_FAILED",
+        error_message=error_message or "Background query execution failed.",
+        current_stage="done",
+    )
+    qlog.response_json = failed_resp.model_dump_json()
+    db.add(qlog)
+
+
 job_manager.register_handler("ask_query", _handle_ask_query_job)
+job_manager.register_failure_handler("ask_query", _handle_ask_query_job_failure)
 
 
 @router.post("/jobs", response_model=AskResponse, status_code=status.HTTP_202_ACCEPTED)

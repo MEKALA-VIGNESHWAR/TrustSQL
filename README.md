@@ -37,7 +37,7 @@ Business teams need immediate, trustworthy answers from live databases and sprea
 
 - **Database Connectors**: Common `DataAdapter` interface for **PostgreSQL**, **SQLite**, **DuckDB**, and **MySQL** with non-writable privilege checks, schema/FK discovery, monotonic execution timeouts, cancellation, and row caps.
 - **Universal Data Ingestion & Dataset Management**: Upload `.csv` (automatic encoding and `,`/`;`/`\t`/`|` delimiter detection), `.xlsx` (multi-sheet inspection, macro-safe value extraction), `.json`, or multi-table `.zip` bundles (with path-traversal, nested-archive, ZIP-bomb, and transactional rollback protections). Rename tables, re-upload refreshed files, inspect histograms/correlations, and confirm or reject discovered joins (`enforced`, `user_confirmed`, `inferred`).
-- **Trustworthy Ask Pipeline**: ChromaDB vector retrieval + NetworkX Steiner-tree join expansion, versioned JSON semantic layer (`inferred`, `needs_review`, `confirmed`), multi-candidate SQL generation with 1-step repair, deterministic semantic verification, plain-English explanations, and table/column/metric lineage.
+- **Trustworthy Ask Pipeline**: ChromaDB vector retrieval + NetworkX Steiner-tree join expansion, versioned JSON semantic layer (`inferred`, `needs_review`, `confirmed`), multi-candidate SQL generation with 1-step repair, deterministic semantic verification, plain-English explanations, table/column/metric lineage, and durable async execution (`POST /api/ask/jobs`) with SSE progress streaming, polling fallback, restart recovery, and server-side cancellation.
 - **BI Dashboards & Saved Queries**: Build live multi-widget analytics canvases (`kpi`, `bar`, `line`, `area`, `pie`, `table`) backed by reusable `SavedQuery` definitions, AST-injected date range filters, widget reordering, workspace sharing, and JSON snapshot export.
 - **Scheduled Reports & Threshold Alerts**: Durable `background_jobs` worker pool with idempotency, retries, and cancellation; daily, weekly, and monthly timezone-aware schedules targeting any dashboard or saved query; metric threshold alert banners (`gt`, `gte`, `lt`, `lte`, `eq`); SMTP email and local JSON outbox delivery; execution history and 1-click retry.
 - **Multi-User Workspaces, RBAC & Audit**: Workspace memberships enforcing `OWNER`, `ADMIN`, `ANALYST`, and `VIEWER` roles across every API router, Argon2id + JWT `jti` logout revocation, and secret-redacted `AuditLog` tracking.
@@ -92,7 +92,7 @@ See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete backend/fronte
 | :--- | :--- |
 | **Backend** | Python 3.11+, FastAPI `0.165`, Uvicorn, Pydantic v2, pydantic-settings, SQLAlchemy `2.0`, Alembic |
 | **Connectors & SQL** | `psycopg` v3 (PostgreSQL 16), `sqlite3`, `duckdb` `2.0`, `pymysql` `1.2`, SQLGlot `30.38` |
-| **Retrieval & AI** | Anthropic SDK, Ollama HTTP provider, ChromaDB `1.5`, Sentence Transformers (`all-MiniLM-L6-v2`), NetworkX `3.7`, scikit-learn |
+| **Retrieval & AI** | Anthropic SDK, Ollama HTTP provider, ChromaDB `1.5`, Sentence Transformers (`all-MiniLM-L6-v2`), NetworkX `3.6`, scikit-learn |
 | **Ingestion** | Pandas `3.1`, OpenPyXL `3.1`, `python-multipart` |
 | **Security & Ops** | `argon2-cffi`, `PyJWT`, `cryptography` (Fernet), `slowapi`, OpenTelemetry SDK, Prometheus exposition (`/api/metrics`), Bandit, `pip-audit` |
 | **Frontend** | React `18`, TypeScript `5.9`, Vite `5`, Tailwind CSS, Radix UI, TanStack Query/Table/Virtual, Recharts, CodeMirror 6 |
@@ -171,13 +171,13 @@ All endpoints return structured errors `{code, message, request_id}` on failure 
 
 - **Health & Observability**: `GET /api/health`, `GET /api/ready`, `GET /api/runtime`, `GET /api/metrics`
 - **Auth & Workspaces**: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `GET/POST /api/workspaces`, `GET/POST /api/workspaces/{ws_id}/members`, `PATCH/DELETE .../members/{user_id}`, `GET .../audit-logs`
-- **Data Sources & Schema**: `GET /api/sources/catalog`, `GET/POST /api/workspaces/{ws_id}/sources`, `POST .../sources/{id}/test`, `POST .../sources/{id}/profile`, `GET .../sources/{id}/schema`, `PATCH .../schema/privacy`
+- **Data Sources & Schema**: `GET /api/sources/catalog`, `GET/POST /api/workspaces/{ws_id}/sources`, `GET/PATCH/DELETE .../sources/{id}`, `POST .../sources/{id}/test`, `POST .../sources/{id}/profile`, `GET .../sources/{id}/schema`, `PATCH .../schema/privacy`
 - **Dataset Ingestion**: `GET /api/workspaces/{ws_id}/datasets`, `POST .../datasets/upload`, `POST .../datasets/upload-zip`, `GET .../datasets/{id}`, `GET .../datasets/{id}/preview`, `PUT .../datasets/{id}/relationships`, `PATCH .../datasets/{id}/tables/{table}`, `PUT .../datasets/{id}/reupload`, `DELETE .../datasets/{id}`
 - **Semantic Layer**: `GET/PUT /api/workspaces/{ws_id}/sources/{id}/semantic`, `POST .../bootstrap`, `POST .../test-metric`, `GET .../export-yaml`, `POST .../import-yaml`
-- **Ask Pipeline**: `POST /api/ask`, `POST /api/ask/clarify`, `GET /api/ask/{query_id}`, `GET /api/ask/{query_id}/events` (SSE), `POST /api/ask/{query_id}/cancel`
+- **Ask Pipeline**: `POST /api/ask`, `POST /api/ask/jobs` (durable async job), `POST /api/ask/clarify`, `GET /api/ask/{query_id}`, `GET /api/ask/{query_id}/events` (SSE), `GET /api/ask/{query_id}/export` (`csv`/`xlsx`/`sql`), `POST /api/ask/{query_id}/cancel`
 - **Saved Queries & Dashboards**: `GET/POST /api/workspaces/{ws_id}/saved-queries`, `PATCH/DELETE .../saved-queries/{id}`, `GET/POST /api/workspaces/{ws_id}/dashboards`, `GET/PATCH/DELETE .../dashboards/{id}`, `POST .../dashboards/{id}/execute`, `POST/PATCH/DELETE .../widgets`, `PUT .../widgets/reorder`
 - **Scheduled Reports & Jobs**: `GET/POST /api/workspaces/{ws_id}/reports`, `GET/PATCH/DELETE .../reports/{id}`, `POST .../reports/{id}/run`, `GET .../reports/{id}/executions`, `POST .../executions/{exec_id}/retry`, `GET .../jobs`, `POST .../jobs/{job_id}/cancel`
-- **History, Pins, Insights & Eval**: `GET /api/workspaces/{ws_id}/overview`, `GET .../history`, `POST /api/feedback`, `POST /api/feedback/{id}/verify`, `GET/POST/DELETE .../pins`, `GET/POST .../insights`, `GET .../usage`, `GET/POST .../eval/runs`
+- **History, Pins, Insights & Eval**: `GET /api/workspaces/{ws_id}/overview`, `GET .../history`, `DELETE /api/history/{query_id}`, `POST /api/feedback`, `POST /api/feedback/{id}/verify`, `GET/POST/DELETE .../pins`, `GET/POST .../insights`, `GET .../usage`, `GET/POST .../eval/runs`
 
 The machine-readable OpenAPI 3.1 schema is committed at [backend/openapi.json](backend/openapi.json) with generated TypeScript bindings at [frontend/src/api/generated.ts](frontend/src/api/generated.ts).
 
@@ -228,7 +228,7 @@ Full methodology and reproduction commands: [docs/EVALUATION.md](docs/EVALUATION
 ```powershell
 # Backend lint, strict type checking, and full pytest suite (unit + integration + security + 12-step E2E):
 cd backend
-.\.venv\Scripts\ruff.exe check app tests ..\eval ..\data\demo_shop\seed.py
+.\.venv\Scripts\ruff.exe check app tests scripts ..\eval ..\data\demo_shop\seed.py
 .\.venv\Scripts\mypy.exe app
 .\.venv\Scripts\pytest.exe -q
 

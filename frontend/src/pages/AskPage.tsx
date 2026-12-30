@@ -50,6 +50,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
   const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
   const [selectedSourceId, setSelectedSourceId] = useState("demo_shop");
   const controllersRef = useRef<Map<string, AbortController>>(new Map());
+  const queryIdsRef = useRef<Map<string, string>>(new Map());
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const mockMode = isMockModeEnabled();
@@ -140,6 +141,9 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
         },
         {
           signal: controller.signal,
+          onQueryCreated: (qid) => {
+            queryIdsRef.current.set(itemId, qid);
+          },
           onStage: (stage) => {
             setThread((prev) =>
               prev.map((item) =>
@@ -191,6 +195,7 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
       );
     } finally {
       controllersRef.current.delete(itemId);
+      queryIdsRef.current.delete(itemId);
     }
   };
 
@@ -231,12 +236,14 @@ export function AskPage({ hasConfirmedSource = true }: AskPageProps) {
       notify("Clarification request failed.");
     } finally {
       controllersRef.current.delete(itemId);
+      queryIdsRef.current.delete(itemId);
     }
   };
 
   const handleCancel = (itemId: string) => {
     controllersRef.current.get(itemId)?.abort();
     controllersRef.current.delete(itemId);
+    queryIdsRef.current.delete(itemId);
     setThread((prev) => prev.filter((item) => item.id !== itemId));
     notify("Query cancelled.");
   };
