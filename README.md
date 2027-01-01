@@ -13,6 +13,7 @@
 [![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-0F172A?style=flat-square&logo=postgresql&logoColor=818CF8)](https://www.postgresql.org/)
 [![DuckDB](https://img.shields.io/badge/DuckDB-2.0-0F172A?style=flat-square&logo=duckdb&logoColor=FFF000)](https://duckdb.org/)
 [![SQLGlot](https://img.shields.io/badge/SQLGlot-AST%20%2B%20Semantic%20Verified-0F172A?style=flat-square)](https://sqlglot.com/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-0F172A?style=flat-square&color=10B981)](LICENSE)
 
 [Features](#features) · [Architecture](#architecture) · [Quick Start](#installation--quick-start) · [API Overview](#api-documentation) · [Security](#security-architecture) · [Evaluation](#evaluation-methodology) · [Docs](#detailed-documentation)
 
@@ -47,13 +48,19 @@ Business teams need immediate, trustworthy answers from live databases and sprea
 
 ## Screenshots
 
-Committed benchmark calibration and ablation plots generated from real test runs are stored in `eval/reports/`:
+Real captures from the running TrustSQL application (`docs/screenshots/`) and reproducible benchmark plots (`eval/reports/`):
 
-| Artifact | Path | Description |
-| :--- | :--- | :--- |
-| **Ablation Comparison (`A–F`)** | `eval/reports/milestone2_benchmark_demo_shop_ablation.png` | Execution accuracy & safety across pipeline configurations on the 180-item `demo_shop` benchmark |
-| **Confidence Reliability Diagram** | `eval/reports/milestone2_benchmark_demo_shop_reliability.png` | Predicted confidence vs. empirical accuracy (`ECE = 0.0166`, `Brier = 0.000432`) |
-| **UI Asset Directory** | `docs/screenshots/` | Place live deployment captures (`ask-workspace.png`, `dashboards-canvas.png`, `scheduled-reports.png`, `dataset-details.png`) here for release notes |
+| Ask Workspace | Data Sources & Read-Only Onboarding |
+| :---: | :---: |
+| ![Ask Workspace](docs/screenshots/ask-workspace.png) | ![Data Sources](docs/screenshots/data-sources.png) |
+
+| Trust Center (9-Step SQL Guardrails) | Workspace Overview |
+| :---: | :---: |
+| ![Trust Center](docs/screenshots/trust-center.png) | ![Workspace Overview](docs/screenshots/workspace-overview.png) |
+
+| Evaluation Ablation (`A–F`) | Calibrated Confidence Reliability Diagram |
+| :---: | :---: |
+| ![Ablation Comparison](eval/reports/milestone2_benchmark_demo_shop_ablation.png) | ![Reliability Diagram](eval/reports/milestone2_benchmark_demo_shop_reliability.png) |
 
 ---
 
