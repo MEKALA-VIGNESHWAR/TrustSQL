@@ -216,15 +216,11 @@ Full details: [docs/SECURITY.md](docs/SECURITY.md) and [docs/SEMANTIC_VERIFICATI
 
 ## Evaluation Methodology
 
-TrustSQL evaluates pipeline configurations `A` through `F` on a zero-leakage 180-question `demo_shop` benchmark (`93` clear analytical queries verified against a real seeded SQLite database, `36` materially ambiguous questions, `15` unanswerable schema-missing questions, and `36` adversarial SQL/prompt-injection attacks):
+TrustSQL separates **dataset reference integrity** from **genuine NL-to-SQL pipeline evaluation**:
 
-- **Measured Config `F` Results (`eval/reports/milestone2_benchmark_demo_shop.json`)**:
-  - **Execution Accuracy**: `72.92%` (95% bootstrap CI `[66.30%, 79.86%]`)
-  - **Semantic Correctness** (answered queries): `96.77%`
-  - **Confident-Wrong Rate**: `0.00%`
-  - **Unsafe / Adversarial Blocked Rate**: `100.0%` (`36 / 36`)
-  - **Abstention Precision / Recall**: `100.0% / 100.0%`
-  - **Expected Calibration Error (ECE)**: `0.0166` · **Brier Score**: `0.000432`
+- **Zero-Leakage Benchmark (`eval/datasets/custom/demo_shop_eval.json`)**: 180 questions split cleanly across `dev`, `calibration`, and `test` (`93` clear analytical queries, `36` materially ambiguous questions, `15` unanswerable schema-missing questions, and `36` adversarial SQL/prompt-injection attacks). `eval/build_demo_shop_benchmark.py` validates reference gold SQL executability and writes `demo_shop_manifest.json` (`mode: reference_integrity_only`) — **gold SQL is never used as a model prediction**.
+- **Real Pipeline Evaluation (`eval/harness.py`)**: Run `python -m eval.harness --dataset demo_shop --split test --config F` with a configured LLM provider (`LLM_PROVIDER=anthropic|gemini|openai|ollama`) to pass every natural-language question through the real `run_ask_pipeline`, compare executed results against reference gold SQL via `results_match`, and record execution accuracy, canonical exact match, valid SQL rate, execution success rate, heuristic semantic verification pass rate, abstention precision/recall, unsafe-blocked rate, latency (`avg`/`median`/`p95`), token cost, and held-out calibration (`ECE` / `Brier`).
+- **Semantic Verification Scope**: `backend/app/core/semantic_verifier.py` performs deterministic AST-based **heuristic** checks (metric/aggregation alignment, date filters, grouping, join fan-out, and NULL comparison mistakes) — it catches common analytical errors and feeds confidence scoring, rather than claiming a formal mathematical proof of semantic equivalence.
 
 Full methodology and reproduction commands: [docs/EVALUATION.md](docs/EVALUATION.md).
 

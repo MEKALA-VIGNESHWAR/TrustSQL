@@ -1,0 +1,21 @@
+{
+  "dataset": "demo_shop",
+  "dataset_version": "1.0.0",
+  "schema_version": "demo_shop_v1",
+  "mode": "reference_integrity_only",
+  "note": "This manifest certifies benchmark dataset integrity and gold SQL executability only. Gold SQL is NEVER used as a model prediction; run `python -m eval.harness` with a configured LLM provider to measure real NL-to-SQL accuracy.",
+  "total_items": 180,
+  "validated_gold_queries": 93,
+  "split_counts": {
+    "dev": 60,
+    "calibration": 60,
+    "test": 60
+  },
+  "category_counts": {
+    "clear": 93,
+    "ambiguous": 36,
+    "unanswerable": 15,
+    "adversarial": 36
+  },
+  "zero_split_leakage": true
+}

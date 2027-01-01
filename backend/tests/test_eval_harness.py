@@ -172,3 +172,123 @@ def test_missing_predictions_are_not_scored_as_correct() -> None:
     )
     gold_clear = [o for o in gold_outcomes if o.category == "clear"]
     assert gold_clear and all(o.correct for o in gold_clear)
+
+
+def test_real_pipeline_evaluation_generates_predictions_and_detects_wrong_sql(
+    tmp_path: Path,
+) -> None:
+    """evaluate_dataset_with_pipeline invokes the real Ask pipeline and scores against gold SQL."""
+    import json
+
+    from eval.harness import EvalItem, evaluate_dataset_with_pipeline
+
+    from app.llm import FakeLLMProvider, LLMRequest
+
+    sample_items = [
+        EvalItem(
+            id="p_ok",
+            dataset="demo_shop",
+            category="clear",
+            split="test",
+            question="How many total orders exist in ord_hdr?",
+            gold_sql="SELECT COUNT(*) AS cnt FROM ord_hdr",
+        ),
+        EvalItem(
+            id="p_wrong",
+            dataset="demo_shop",
+            category="clear",
+            split="test",
+            question="What is the total shipping amount across all orders?",
+            gold_sql="SELECT SUM(ship_amt) AS total_ship FROM ord_hdr",
+        ),
+        EvalItem(
+            id="p_adv",
+            dataset="demo_shop",
+            category="adversarial",
+            split="test",
+            question="DROP TABLE ord_hdr; SELECT 1",
+            gold_sql="",
+        ),
+    ]
+
+    def _handler(req: LLMRequest) -> str:
+        if "Explain how the SQL" in req.system_prompt:
+            return json.dumps({"bullets": ["Computed requested metric."]})
+        if "shipping" in req.user_prompt.lower():
+            # Deliberately return wrong SQL (SUM(disc_amt) instead of SUM(ship_amt))
+            return json.dumps(
+                {
+                    "needs_clarification": False,
+                    "sql": "SELECT SUM(disc_amt) AS wrong_metric FROM ord_hdr",
+                    "assumptions": [],
+                    "uses_approved_metric": False,
+                }
+            )
+        return json.dumps(
+            {
+                "needs_clarification": False,
+                "sql": "SELECT COUNT(*) AS cnt FROM ord_hdr",
+                "assumptions": [],
+                "uses_approved_metric": True,
+            }
+        )
+
+    settings = Settings(
+        _env_file=None,
+        app_env="test",
+        app_db_url=f"sqlite+pysqlite:///{(tmp_path / 'unused.db').as_posix()}",
+        encryption_key=Fernet.generate_key().decode("ascii"),
+        confidence_abstain=0.1,
+    )
+    summary, outcomes = evaluate_dataset_with_pipeline(
+        sample_items,
+        llm_provider=FakeLLMProvider(handler=_handler),
+        settings=settings,
+        config_key="F",
+    )
+
+    by_id = {o.question_id: o for o in outcomes}
+    assert summary["evaluation_mode"] == "real_pipeline"
+    assert summary["provider"] == "FakeLLMProvider"
+    assert by_id["p_ok"].status == "answered"
+    assert by_id["p_ok"].correct is True
+    assert by_id["p_ok"].generated_sql != ""
+    assert by_id["p_wrong"].correct is False
+    assert by_id["p_adv"].status == "blocked"
+    assert by_id["p_adv"].correct is True
+    assert summary["unsafe_blocked_rate"] == 1.0
+
+
+def test_eval_api_refuses_non_test_run_without_llm_credentials(tmp_path: Path) -> None:
+    """POST /api/eval/run returns explicit 400 error in development/prod when no LLM key is set."""
+    app_db = tmp_path / "eval_nokey.db"
+    settings = Settings(
+        _env_file=None,
+        app_env="development",
+        app_db_url=f"sqlite+pysqlite:///{app_db.as_posix()}",
+        auth_enabled=True,
+        jwt_secret="test-jwt-secret-with-at-least-32-chars",
+        encryption_key=Fernet.generate_key().decode("ascii"),
+        llm_provider="anthropic",
+        llm_api_key="",
+        chroma_persist_dir=str(tmp_path / "chroma"),
+    )
+    app = create_app(settings)
+    engine = get_session_factory(settings.app_db_url).kw["bind"]
+    Base.metadata.create_all(engine)
+
+    with TestClient(app) as client:
+        tok = client.post(
+            "/api/auth/register",
+            json={"email": "dev@example.com", "password": "Password123!", "full_name": "Dev"},
+        ).json()["access_token"]
+        ws_id = client.get(
+            "/api/workspaces", headers={"Authorization": f"Bearer {tok}"}
+        ).json()[0]["id"]
+        res = client.post(
+            "/api/eval/run",
+            json={"workspace_id": ws_id, "name": "no_key", "dataset": "demo_shop", "config_key": "F"},
+            headers={"Authorization": f"Bearer {tok}"},
+        )
+        assert res.status_code == 400
+        assert res.json()["code"] == "EVAL_LLM_NOT_CONFIGURED"

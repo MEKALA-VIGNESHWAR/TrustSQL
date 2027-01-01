@@ -18,11 +18,8 @@ from app.core.validator import validate_sql
 from app.db.adapters.sqlite import SqliteAdapter
 from eval.harness import (
     check_no_split_leakage,
-    evaluate_dataset_offline,
     load_demo_shop_dataset,
-    run_configs_a_to_f,
     seed_demo_shop_sqlite,
-    write_eval_reports,
 )
 
 SPLITS = ("dev", "calibration", "test")
@@ -448,6 +445,7 @@ def build_and_verify() -> None:
         sqlite_db = seed_demo_shop_sqlite(Path(tmp) / "demo_shop.sqlite", num_orders=250, seed=42)
         adapter = SqliteAdapter(f"sqlite+pysqlite:///{sqlite_db.as_posix()}", readonly_mode=True)
         adapter.connect()
+        validated_gold_count = 0
         try:
             allowed_schema = {
                 t.name: {c.name for c in t.columns} for t in adapter.get_schema()
@@ -460,38 +458,37 @@ def build_and_verify() -> None:
                     if not vr.valid or vq is None:
                         raise RuntimeError(f"Gold SQL failed validator on {item.id}: {vr.errors}")
                     adapter.execute_readonly(vq.sql, timeout_s=5, max_rows=100)
+                    validated_gold_count += 1
         finally:
             adapter.close()
 
-        predictions = {i.id: i.gold_sql for i in items if i.gold_sql}
-        summary_f, outcomes_f = evaluate_dataset_offline(
-            items,
-            config_key="F",
-            sqlite_db_path=sqlite_db,
-            predictions=predictions,
-        )
-        ablation = {
-            key: evaluate_dataset_offline(
-                items,
-                config_key=key,
-                sqlite_db_path=sqlite_db,
-                predictions=predictions,
-            )[0]
-            for key in ("A", "B", "C", "D", "E", "F")
-        }
-        report_paths = write_eval_reports(
-            run_name="milestone2_benchmark",
-            dataset="demo_shop",
-            summary=summary_f,
-            outcomes=outcomes_f,
-            ablation_summaries=ablation,
-            reports_dir=ROOT_DIR / "eval" / "reports",
-        )
-        print("Verified items:", len(items))
-        print("Config F summary:", json.dumps(summary_f))
-        print("Reports written:", json.dumps(report_paths))
-        # Also verify run_configs_a_to_f default signature works cleanly
-        _ = run_configs_a_to_f(items)
+    split_counts: dict[str, int] = {}
+    category_counts: dict[str, int] = {}
+    for item in items:
+        split_counts[item.split] = split_counts.get(item.split, 0) + 1
+        category_counts[item.category] = category_counts.get(item.category, 0) + 1
+
+    manifest = {
+        "dataset": "demo_shop",
+        "dataset_version": "1.0.0",
+        "schema_version": "demo_shop_v1",
+        "mode": "reference_integrity_only",
+        "note": (
+            "This manifest certifies benchmark dataset integrity and gold SQL executability only. "
+            "Gold SQL is NEVER used as a model prediction; run `python -m eval.harness` with a "
+            "configured LLM provider to measure real NL-to-SQL accuracy."
+        ),
+        "total_items": len(items),
+        "validated_gold_queries": validated_gold_count,
+        "split_counts": split_counts,
+        "category_counts": category_counts,
+        "zero_split_leakage": True,
+    }
+    manifest_path = ROOT_DIR / "eval" / "datasets" / "custom" / "demo_shop_manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    print("Verified items:", len(items))
+    print("Validated reference gold SQL queries:", validated_gold_count)
+    print("Manifest written:", manifest_path)
 
 
 if __name__ == "__main__":

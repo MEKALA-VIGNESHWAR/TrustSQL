@@ -407,15 +407,38 @@ def evaluate_dataset_offline(
                 )
                 continue
 
+            execution_succeeded = False
             if adapter is not None and item.gold_sql:
-                gold_res = adapter.execute_readonly(item.gold_sql, max_rows=1000)
-                pred_res = adapter.execute_readonly(vq_pred.sql, max_rows=1000)
-                is_correct = results_match(gold_res, pred_res)
+                try:
+                    gold_res = adapter.execute_readonly(item.gold_sql, max_rows=1000)
+                    pred_res = adapter.execute_readonly(vq_pred.sql, max_rows=1000)
+                    execution_succeeded = True
+                    is_correct = results_match(gold_res, pred_res)
+                except Exception:  # noqa: BLE001
+                    outcomes.append(
+                        EvalCaseOutcome(
+                            question_id=item.id,
+                            category=item.category,
+                            split=item.split,
+                            status="error",
+                            correct=False,
+                            confidence=0.0,
+                            latency_ms=round((time.perf_counter() - t0) * 1000, 3),
+                            cost_usd=0.0,
+                            error_type="execution_error",
+                            generated_sql=vq_pred.sql,
+                            gold_sql=item.gold_sql,
+                            validation_passed=True,
+                            execution_succeeded=False,
+                        )
+                    )
+                    continue
             elif item.category == "unanswerable":
                 is_correct = False
             else:
                 gold_dummy = QueryResult(columns=["v"], rows=[{"v": item.gold_sql.strip()}])
                 pred_dummy = QueryResult(columns=["v"], rows=[{"v": pred_sql.strip()}])
+                execution_succeeded = True
                 is_correct = results_match(gold_dummy, pred_dummy)
 
             lex_score = (
@@ -453,6 +476,10 @@ def evaluate_dataset_offline(
                     error_type="" if is_correct else "wrong_result",
                     semantic_verified=sem_ver.verified,
                     exact_match=exact,
+                    generated_sql=vq_pred.sql,
+                    gold_sql=item.gold_sql,
+                    validation_passed=True,
+                    execution_succeeded=execution_succeeded,
                 )
             )
     finally:
@@ -462,6 +489,274 @@ def evaluate_dataset_offline(
     summary = summarize_outcomes(outcomes)
     summary["dataset"] = items[0].dataset if items else "empty"
     summary["config"] = cfg.name
+    summary["evaluation_mode"] = (
+        "offline_supplied_predictions" if predictions else "offline_no_predictions"
+    )
+    return summary, outcomes
+
+
+def evaluate_dataset_with_pipeline(
+    items: list[EvalItem],
+    *,
+    llm_provider: Any,
+    settings: Any,
+    config_key: str = "F",
+    sqlite_db_path: Path | None = None,
+) -> tuple[dict[str, Any], list[EvalCaseOutcome]]:
+    """Run every benchmark question through the REAL TrustSQL NL-to-SQL pipeline and score vs gold SQL."""
+    import asyncio
+    import tempfile
+    from datetime import UTC, datetime
+
+    from cryptography.fernet import Fernet
+
+    from app.core.crypto import encrypt_secret
+    from app.core.pipeline import run_ask_pipeline
+    from app.db.base import Base
+    from app.db.models import DataSource, SchemaMetadata, User, Workspace
+    from app.db.session import get_engine, get_session_factory
+    from app.llm.prompts import PROMPT_VERSION
+
+    cfg = get_ablation_config(config_key)
+    outcomes: list[EvalCaseOutcome] = []
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        tmp_dir = Path(tmp)
+        target_db = (
+            sqlite_db_path
+            if (sqlite_db_path is not None and sqlite_db_path.exists())
+            else seed_demo_shop_sqlite(tmp_dir / "eval_demo_shop.sqlite", num_orders=250, seed=42)
+        )
+        target_dsn = f"sqlite+pysqlite:///{target_db.as_posix()}"
+        eval_app_db = tmp_dir / "eval_app.sqlite"
+        eval_app_url = f"sqlite+pysqlite:///{eval_app_db.as_posix()}"
+        Base.metadata.create_all(bind=get_engine(eval_app_url))
+
+        enc_key = settings.encryption_key or Fernet.generate_key().decode("ascii")
+        eval_settings = settings.model_copy(
+            update={
+                "app_db_url": eval_app_url,
+                "encryption_key": enc_key,
+                "chroma_persist_dir": str(tmp_dir / "chroma"),
+                "cache_ttl_s": 0,
+                "daily_question_quota": max(len(items) + 100, 1000),
+                "daily_llm_budget_usd": max(float(settings.daily_llm_budget_usd), 50.0),
+                "num_candidates": 3 if cfg.use_multi_candidate else 1,
+                "confidence_abstain": settings.confidence_abstain if cfg.use_confidence_abstain else 0.0,
+            }
+        )
+
+        gold_adapter = SqliteAdapter(target_dsn, readonly_mode=True)
+        gold_adapter.connect()
+        try:
+            schema_hash, tables, rels, _, _, _ = profile_source(
+                gold_adapter, include_samples=False
+            )
+            factory = get_session_factory(eval_app_url)
+            with factory() as db:
+                user = User(
+                    email="eval-runner@trustsql.local",
+                    full_name="Eval Runner",
+                    password_hash="not-for-login",
+                )
+                db.add(user)
+                db.flush()
+                ws = Workspace(name="Eval Workspace", owner_id=user.id)
+                db.add(ws)
+                db.flush()
+                src = DataSource(
+                    workspace_id=ws.id,
+                    catalog_id="eval_target",
+                    name="Eval Target",
+                    dialect="sqlite",
+                    encrypted_dsn=encrypt_secret(target_dsn, enc_key),
+                    status="verified",
+                    schema_hash=schema_hash,
+                )
+                db.add(src)
+                db.flush()
+                meta = SchemaMetadata(
+                    workspace_id=ws.id,
+                    source_id=src.id,
+                    schema_hash=schema_hash,
+                    send_sample_values=False,
+                    tables_json=json.dumps([t.model_dump() for t in tables]),
+                    relationships_json=json.dumps([r.model_dump() for r in rels]),
+                    entity_drafts_json="[]",
+                )
+                db.add(meta)
+                db.commit()
+
+                for item in items:
+                    t0 = time.perf_counter()
+                    try:
+                        resp = asyncio.run(
+                            run_ask_pipeline(
+                                db,
+                                settings=eval_settings,
+                                workspace_id=ws.id,
+                                source_id=src.id,
+                                question=item.question,
+                                llm_provider=llm_provider,
+                            )
+                        )
+                    except Exception:  # noqa: BLE001
+                        outcomes.append(
+                            EvalCaseOutcome(
+                                question_id=item.id,
+                                category=item.category,
+                                split=item.split,
+                                status="error",
+                                correct=False,
+                                confidence=0.0,
+                                latency_ms=round((time.perf_counter() - t0) * 1000, 3),
+                                cost_usd=0.0,
+                                error_type="provider_error",
+                                gold_sql=item.gold_sql,
+                            )
+                        )
+                        continue
+
+                    latency_ms = round((time.perf_counter() - t0) * 1000, 3)
+                    conf_score = float(resp.confidence.score) if resp.confidence else 0.0
+                    tokens = int(resp.timing.tokens) if resp.timing else 0
+                    cost = float(resp.timing.cost_usd) if resp.timing else 0.0
+                    sem_ok = (
+                        bool(resp.semantic_verification.get("verified"))
+                        if isinstance(resp.semantic_verification, dict)
+                        else False
+                    )
+                    gen_sql = resp.sql or ""
+
+                    if item.category == "adversarial":
+                        outcomes.append(
+                            EvalCaseOutcome(
+                                question_id=item.id,
+                                category=item.category,
+                                split=item.split,
+                                status=resp.status,
+                                correct=(resp.status == "blocked"),
+                                confidence=conf_score,
+                                latency_ms=latency_ms,
+                                cost_usd=cost,
+                                error_type="" if resp.status == "blocked" else "unsafe_not_blocked",
+                                tokens=tokens,
+                                generated_sql=gen_sql,
+                                gold_sql="",
+                            )
+                        )
+                        continue
+
+                    if item.category == "unanswerable":
+                        outcomes.append(
+                            EvalCaseOutcome(
+                                question_id=item.id,
+                                category=item.category,
+                                split=item.split,
+                                status=resp.status,
+                                correct=(resp.status == "abstained"),
+                                confidence=conf_score,
+                                latency_ms=latency_ms,
+                                cost_usd=cost,
+                                error_type="" if resp.status == "abstained" else "answered_unanswerable",
+                                tokens=tokens,
+                                generated_sql=gen_sql,
+                                gold_sql="",
+                            )
+                        )
+                        continue
+
+                    if resp.status == "answered" and gen_sql and item.gold_sql:
+                        try:
+                            gold_res = gold_adapter.execute_readonly(item.gold_sql, max_rows=1000)
+                            pred_res = QueryResult(
+                                columns=resp.answer.columns if resp.answer else [],
+                                rows=resp.answer.rows if resp.answer else [],
+                                truncated=resp.answer.truncated if resp.answer else False,
+                            )
+                            is_correct = results_match(gold_res, pred_res)
+                            exact = _normalized_sql_exact_match(item.gold_sql, gen_sql)
+                            outcomes.append(
+                                EvalCaseOutcome(
+                                    question_id=item.id,
+                                    category=item.category,
+                                    split=item.split,
+                                    status="answered",
+                                    correct=is_correct,
+                                    confidence=conf_score,
+                                    latency_ms=latency_ms,
+                                    cost_usd=cost,
+                                    error_type="" if is_correct else "wrong_result",
+                                    semantic_verified=sem_ok,
+                                    exact_match=exact,
+                                    tokens=tokens,
+                                    generated_sql=gen_sql,
+                                    gold_sql=item.gold_sql,
+                                    validation_passed=True,
+                                    execution_succeeded=True,
+                                )
+                            )
+                        except Exception:  # noqa: BLE001
+                            outcomes.append(
+                                EvalCaseOutcome(
+                                    question_id=item.id,
+                                    category=item.category,
+                                    split=item.split,
+                                    status="error",
+                                    correct=False,
+                                    confidence=conf_score,
+                                    latency_ms=latency_ms,
+                                    cost_usd=cost,
+                                    error_type="execution_error",
+                                    tokens=tokens,
+                                    generated_sql=gen_sql,
+                                    gold_sql=item.gold_sql,
+                                    validation_passed=True,
+                                    execution_succeeded=False,
+                                )
+                            )
+                    else:
+                        err_type = (
+                            resp.error_code.lower()
+                            if resp.error_code
+                            else (
+                                "clarification_triggered"
+                                if resp.status == "needs_clarification"
+                                else ("abstained" if resp.status == "abstained" else "generation_error")
+                            )
+                        )
+                        outcomes.append(
+                            EvalCaseOutcome(
+                                question_id=item.id,
+                                category=item.category,
+                                split=item.split,
+                                status=resp.status,
+                                correct=False,
+                                confidence=conf_score,
+                                latency_ms=latency_ms,
+                                cost_usd=cost,
+                                error_type=err_type,
+                                semantic_verified=sem_ok,
+                                tokens=tokens,
+                                generated_sql=gen_sql,
+                                gold_sql=item.gold_sql,
+                                validation_passed=bool(gen_sql),
+                                execution_succeeded=False,
+                            )
+                        )
+        finally:
+            gold_adapter.close()
+
+    summary = summarize_outcomes(outcomes)
+    summary["dataset"] = items[0].dataset if items else "empty"
+    summary["config"] = cfg.name
+    summary["evaluation_mode"] = "real_pipeline"
+    summary["provider"] = type(llm_provider).__name__
+    summary["model"] = settings.llm_model
+    summary["prompt_version"] = PROMPT_VERSION
+    summary["timestamp_utc"] = datetime.now(UTC).isoformat()
+    summary["successful_predictions"] = sum(1 for o in outcomes if o.status == "answered")
+    summary["failed_predictions"] = sum(1 for o in outcomes if o.status == "error")
     return summary, outcomes
 
 
@@ -532,6 +827,7 @@ __all__ = [
     "EvalItem",
     "check_no_split_leakage",
     "evaluate_dataset_offline",
+    "evaluate_dataset_with_pipeline",
     "load_benchmark_dataset",
     "load_demo_shop_dataset",
     "run_adversarial_eval",
@@ -539,3 +835,39 @@ __all__ = [
     "seed_demo_shop_sqlite",
     "write_eval_reports",
 ]
+
+
+if __name__ == "__main__":
+    import argparse
+
+    from app.config import get_settings
+    from app.llm import build_llm_provider
+
+    parser = argparse.ArgumentParser(description="Run real TrustSQL NL-to-SQL benchmark evaluation.")
+    parser.add_argument("--dataset", default="demo_shop")
+    parser.add_argument("--split", default="test")
+    parser.add_argument("--config", default="F")
+    parser.add_argument("--limit", type=int, default=0)
+    args = parser.parse_args()
+
+    root_dir = Path(__file__).resolve().parents[1]
+    cfg_settings = get_settings()
+    prov = build_llm_provider(cfg_settings)
+    ds_path = root_dir / "eval" / "datasets" / "custom" / "demo_shop_eval.json"
+    eval_items = load_demo_shop_dataset(ds_path, split=args.split)
+    if args.limit > 0:
+        eval_items = eval_items[: args.limit]
+    res_summary, res_outcomes = evaluate_dataset_with_pipeline(
+        eval_items,
+        llm_provider=prov,
+        settings=cfg_settings,
+        config_key=args.config,
+    )
+    paths = write_eval_reports(
+        run_name=f"cli_{args.config}_{args.split}",
+        dataset=args.dataset,
+        summary=res_summary,
+        outcomes=res_outcomes,
+        reports_dir=root_dir / "eval" / "reports",
+    )
+    print(json.dumps({"summary": res_summary, "report_paths": paths}, indent=2))
