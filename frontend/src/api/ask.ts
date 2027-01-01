@@ -1,4 +1,3 @@
-import { runMockAsk, runMockClarify } from "@/api/mock";
 import type {
   AskClarifyRequest,
   AskRequest,
@@ -358,7 +357,8 @@ export async function submitAskQuestion(
   req: AskRequest,
   options?: AskClientOptions
 ): Promise<AskResponse> {
-  if (isMockModeEnabled()) {
+  if (!import.meta.env.PROD && isMockModeEnabled()) {
+    const { runMockAsk } = await import("@/api/mock");
     return runMockAsk(req, options?.onStage, options?.signal);
   }
 
@@ -438,7 +438,8 @@ export async function submitAskClarification(
   req: AskClarifyRequest,
   options?: AskClientOptions
 ): Promise<AskResponse> {
-  if (isMockModeEnabled()) {
+  if (!import.meta.env.PROD && isMockModeEnabled()) {
+    const { runMockClarify } = await import("@/api/mock");
     return runMockClarify(req, options?.onStage, options?.signal);
   }
 

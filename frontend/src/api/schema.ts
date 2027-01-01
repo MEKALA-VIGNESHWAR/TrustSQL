@@ -5,7 +5,6 @@ import {
   resolveConnectionId,
   resolveWorkspaceId,
 } from "@/api/ask";
-import { getMockSchema } from "@/api/mock";
 import type { SchemaResponse } from "@/api/types";
 
 interface BackendColumn {
@@ -45,7 +44,8 @@ export function useSchema(connectionId: string) {
     queryKey: ["schema", connectionId, mockMode ? "mock" : "live"],
     staleTime: 5 * 60 * 1000,
     queryFn: async () => {
-      if (mockMode) {
+      if (!import.meta.env.PROD && mockMode) {
+        const { getMockSchema } = await import("@/api/mock");
         return getMockSchema(connectionId);
       }
       const workspaceId = await resolveWorkspaceId();

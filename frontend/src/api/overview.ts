@@ -4,7 +4,6 @@ import {
   isMockModeEnabled,
   resolveWorkspaceId,
 } from "@/api/ask";
-import { getMockOverviewData } from "@/api/mock";
 import type { AskStatus, ConfidenceLabel, OverviewData } from "@/api/types";
 
 const EMPTY_OVERVIEW: OverviewData = {
@@ -46,7 +45,8 @@ export function useOverview() {
     queryKey: ["overview", mockMode ? "mock" : "live"],
     staleTime: 30_000,
     queryFn: async () => {
-      if (mockMode) {
+      if (!import.meta.env.PROD && mockMode) {
+        const { getMockOverviewData } = await import("@/api/mock");
         return getMockOverviewData();
       }
       const workspaceId = await resolveWorkspaceId();

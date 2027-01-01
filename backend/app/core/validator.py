@@ -1254,3 +1254,50 @@ def run_post_execution_sanity_checks(
             flags.append("suspicious_duplicates")
 
     return flags
+
+
+DEFAULT_PII_COLUMN_PATTERNS: tuple[str, ...] = (
+    "ssn",
+    "password",
+    "password_hash",
+    "secret",
+    "token",
+    "api_key",
+    "credit_card",
+    "card_number",
+)
+
+
+def mask_pii_rows(
+    columns: list[str],
+    rows: list[dict[str, Any]],
+    *,
+    patterns: tuple[str, ...] | list[str] | None = None,
+    mask_value: str = "[REDACTED_PII]",
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Mask values in columns matching sensitive PII patterns before LLM/API exposure."""
+    active_patterns = [
+        p.strip().lower()
+        for p in (patterns if patterns is not None else DEFAULT_PII_COLUMN_PATTERNS)
+        if p and p.strip()
+    ]
+    if not active_patterns or not columns:
+        return rows, []
+
+    sensitive_cols = [
+        col
+        for col in columns
+        if any(pat in col.lower() for pat in active_patterns)
+    ]
+    if not sensitive_cols:
+        return rows, []
+
+    sensitive_set = set(sensitive_cols)
+    masked_rows: list[dict[str, Any]] = []
+    for row in rows:
+        new_row = dict(row)
+        for col in sensitive_set:
+            if col in new_row and new_row[col] is not None:
+                new_row[col] = mask_value
+        masked_rows.append(new_row)
+    return masked_rows, sensitive_cols

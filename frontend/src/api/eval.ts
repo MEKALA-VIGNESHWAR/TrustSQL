@@ -4,7 +4,6 @@ import {
   isMockModeEnabled,
   resolveWorkspaceId,
 } from "@/api/ask";
-import { getMockEvalRuns } from "@/api/mock";
 import type { EvalDatasetId, EvalRunSummary } from "@/api/types";
 
 interface BackendEvalRunResponse {
@@ -60,7 +59,8 @@ export function useEvalRuns() {
     queryKey: ["eval-runs", mockMode ? "mock" : "live"],
     staleTime: 30_000,
     queryFn: async () => {
-      if (mockMode) {
+      if (!import.meta.env.PROD && mockMode) {
+        const { getMockEvalRuns } = await import("@/api/mock");
         return getMockEvalRuns();
       }
       const workspaceId = await resolveWorkspaceId();
@@ -83,7 +83,8 @@ export function useEvalRuns() {
 export async function startEvalRun(
   dataset: EvalDatasetId
 ): Promise<EvalRunSummary | null> {
-  if (isMockModeEnabled()) {
+  if (!import.meta.env.PROD && isMockModeEnabled()) {
+    const { getMockEvalRuns } = await import("@/api/mock");
     const base = getMockEvalRuns()[0];
     return {
       ...base,

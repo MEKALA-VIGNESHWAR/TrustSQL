@@ -5,7 +5,6 @@ import {
   resolveConnectionId,
   resolveWorkspaceId,
 } from "@/api/ask";
-import { getMockSemanticLayer, runMockMetricTest } from "@/api/mock";
 import type { MetricTestResult, SemanticLayerResponse } from "@/api/types";
 
 interface BackendSemanticVersionResponse {
@@ -141,7 +140,8 @@ export function useSemanticLayer(connectionId: string) {
     queryKey: ["semantic", connectionId, mockMode ? "mock" : "live"],
     staleTime: 60_000,
     queryFn: async () => {
-      if (mockMode) {
+      if (!import.meta.env.PROD && mockMode) {
+        const { getMockSemanticLayer } = await import("@/api/mock");
         return getMockSemanticLayer(connectionId);
       }
       const workspaceId = await resolveWorkspaceId();
@@ -167,7 +167,8 @@ export async function testSemanticMetric(
   sqlExpression: string,
   filters: string
 ): Promise<MetricTestResult> {
-  if (isMockModeEnabled()) {
+  if (!import.meta.env.PROD && isMockModeEnabled()) {
+    const { runMockMetricTest } = await import("@/api/mock");
     return runMockMetricTest(sqlExpression, filters);
   }
   const workspaceId = await resolveWorkspaceId();
@@ -201,7 +202,8 @@ export async function testSemanticMetric(
 export async function bootstrapSemanticDraft(
   connectionId: string
 ): Promise<SemanticLayerResponse | null> {
-  if (isMockModeEnabled()) {
+  if (!import.meta.env.PROD && isMockModeEnabled()) {
+    const { getMockSemanticLayer } = await import("@/api/mock");
     return getMockSemanticLayer(connectionId);
   }
   const workspaceId = await resolveWorkspaceId();

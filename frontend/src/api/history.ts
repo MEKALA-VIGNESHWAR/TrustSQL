@@ -4,7 +4,6 @@ import {
   isMockModeEnabled,
   resolveWorkspaceId,
 } from "@/api/ask";
-import { getMockHistory } from "@/api/mock";
 import type { AskStatus, ConfidenceLabel, HistoryEntry } from "@/api/types";
 
 interface BackendHistoryItem {
@@ -29,7 +28,8 @@ export function useHistory() {
     queryKey: ["history", mockMode ? "mock" : "live"],
     staleTime: 30_000,
     queryFn: async () => {
-      if (mockMode) {
+      if (!import.meta.env.PROD && mockMode) {
+        const { getMockHistory } = await import("@/api/mock");
         return getMockHistory();
       }
       const workspaceId = await resolveWorkspaceId();

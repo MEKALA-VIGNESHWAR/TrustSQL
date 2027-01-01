@@ -19,6 +19,9 @@ build/
 node_modules/
 frontend/dist/
 frontend/.vite/
+frontend/test-results/
+playwright-report/
+coverage/
 
 # Local data / vector store / artifacts
 *.db

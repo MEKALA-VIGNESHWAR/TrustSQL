@@ -294,6 +294,33 @@ async def create_async_ask_job(
     )
 
 
+@router.post("/stream")
+@limiter.limit("30/minute")
+async def stream_ask_question(
+    request: Request,
+    payload: AskRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+    llm_override: Annotated[LLMProvider | None, Depends(get_llm_provider_override)],
+) -> StreamingResponse:
+    """Create a durable Ask job and immediately stream SSE stage & terminal events (ANALYST+)."""
+    job_init = await create_async_ask_job(
+        request=request,
+        payload=payload,
+        current_user=current_user,
+        settings=settings,
+        db=db,
+        llm_override=llm_override,
+    )
+    return await stream_ask_events(
+        query_id=job_init.query_log_id,
+        request=request,
+        current_user=current_user,
+        db=db,
+    )
+
+
 @router.post("/clarify", response_model=AskResponse)
 async def clarify_question(
     payload: AskClarifyRequest,

@@ -44,7 +44,12 @@ from app.core.retrieval import (
 )
 from app.core.semantic import match_semantic_terms
 from app.core.usage import enforce_usage_quotas
-from app.core.validator import SQLDialect, default_schema_for_dialect, normalize_dialect
+from app.core.validator import (
+    SQLDialect,
+    default_schema_for_dialect,
+    mask_pii_rows,
+    normalize_dialect,
+)
 from app.db.models import (
     Clarification,
     DataSource,
@@ -990,6 +995,16 @@ async def run_ask_pipeline(
             dialect=dialect,
         )
 
+    safe_rows = outcome.result.rows
+    if settings.pii_masking_enabled:
+        safe_rows, masked_cols = mask_pii_rows(
+            outcome.result.columns,
+            outcome.result.rows,
+            patterns=settings.get_pii_column_patterns(),
+        )
+        if masked_cols:
+            warnings.append(f"Sensitive column(s) masked: {', '.join(masked_cols)}")
+
     with metrics_registry.measure_stage(
         "result_formatting", stage_timings, {"dialect": dialect}
     ):
@@ -999,15 +1014,15 @@ async def run_ask_pipeline(
             question=effective_question,
             sql=selected.sql,
             columns=outcome.result.columns,
-            rows=outcome.result.rows,
+            rows=safe_rows,
             timeout_s=settings.llm_timeout_s,
         )
         headline_text = compose_headline(
             outcome.result.columns,
-            outcome.result.rows,
+            safe_rows,
             truncated=outcome.result.truncated,
         )
-        chosen_chart_hint = select_chart_hint(outcome.result.columns, outcome.result.rows)
+        chosen_chart_hint = select_chart_hint(outcome.result.columns, safe_rows)
         lineage_payload = extract_lineage(
             selected.sql,
             dialect=dialect,
@@ -1022,8 +1037,8 @@ async def run_ask_pipeline(
         query_log_id=query_log.id,
         answer=AskAnswerData(
             columns=outcome.result.columns,
-            rows=outcome.result.rows,
-            row_count=len(outcome.result.rows),
+            rows=safe_rows,
+            row_count=len(safe_rows),
             truncated=outcome.result.truncated,
         ),
         sql=selected.sql,

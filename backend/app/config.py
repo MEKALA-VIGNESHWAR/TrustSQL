@@ -45,6 +45,9 @@ class Settings(BaseSettings):
         '"claude-haiku-5-5":{"input_per_1m":0.8,"output_per_1m":4.0}}'
     )
     ollama_url: str = "http://localhost:11434"
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
 
     # Embeddings & vector store
     embedding_model: str = "all-MiniLM-L6-v2"
@@ -54,6 +57,8 @@ class Settings(BaseSettings):
 
     # Privacy
     send_sample_values: bool = True
+    pii_masking_enabled: bool = True
+    pii_column_patterns: str = "ssn,password,password_hash,secret,token,api_key,credit_card,card_number"
 
     # File uploads & staging
     max_upload_mb: int = Field(default=25, ge=1, le=200)
@@ -118,6 +123,10 @@ class Settings(BaseSettings):
     def get_trusted_hosts_list(self) -> list[str]:
         """Parse comma-separated trusted hosts into a clean list."""
         return [host.strip() for host in self.trusted_hosts.split(",") if host.strip()]
+
+    def get_pii_column_patterns(self) -> list[str]:
+        """Return lowercased column-name substrings that should be masked as PII."""
+        return [p.strip().lower() for p in self.pii_column_patterns.split(",") if p.strip()]
 
     def get_llm_cost_table(self) -> dict[str, dict[str, float]]:
         """Parse per-1M-token pricing table from LLM_COST_TABLE_JSON."""
