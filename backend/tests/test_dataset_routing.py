@@ -380,3 +380,222 @@ def test_report_integrity_preserves_all_audit_fields_nulls_and_provenance(
     assert rows[0]["question_id"] == "r1"
     assert rows[0]["confidence_mode"] == "calibrated_model"
     assert rows[0]["pipeline_config"] == "F_full_confidence_abstain"
+
+
+def _setup_two_company_e2e_app(
+    tmp_path: Path,
+) -> tuple[TestClient, dict[str, str], Path, Path]:
+    """Create a live FastAPI app with two independent SQLite databases (Company A and Company B)."""
+    from app.api.ask import get_llm_provider_override
+    from app.core.crypto import encrypt_secret
+    from app.core.profiler import profile_source
+    from app.db.adapters.sqlite import SqliteAdapter
+    from app.db.models import DataSource, SchemaMetadata
+
+    db_a = _create_sqlite_db(
+        tmp_path / "company_a.sqlite",
+        """
+        CREATE TABLE company_a_sales (sale_id INTEGER PRIMARY KEY, amount REAL);
+        INSERT INTO company_a_sales VALUES (1, 400.0), (2, 600.0);
+        """,
+    )
+    db_b = _create_sqlite_db(
+        tmp_path / "company_b.sqlite",
+        """
+        CREATE TABLE company_b_sales (sale_id INTEGER PRIMARY KEY, amount REAL);
+        INSERT INTO company_b_sales VALUES (10, 4000.0), (20, 5999.0);
+        """,
+    )
+
+    app_db = tmp_path / "e2e_multi_db_app.sqlite"
+    enc_key = Fernet.generate_key().decode("ascii")
+    settings = Settings(
+        _env_file=None,
+        app_env="test",
+        app_db_url=f"sqlite+pysqlite:///{app_db.as_posix()}",
+        auth_enabled=True,
+        jwt_secret="test-jwt-secret-with-at-least-32-chars",
+        encryption_key=enc_key,
+        chroma_persist_dir=str(tmp_path / "chroma_e2e"),
+        confidence_abstain=0.1,
+        cache_ttl_s=300,
+    )
+    app = create_app(settings)
+    Base.metadata.create_all(get_session_factory(settings.app_db_url).kw["bind"])
+
+    def _company_handler(req: LLMRequest) -> str:
+        if "Explain how the SQL" in req.system_prompt:
+            return json.dumps({"bullets": ["Summed sales amount."]})
+        if "company_a_sales" in req.user_prompt:
+            assert "company_b_sales" not in req.user_prompt
+            return json.dumps(
+                {
+                    "needs_clarification": False,
+                    "sql": "SELECT SUM(amount) AS total_sales FROM company_a_sales",
+                    "assumptions": [],
+                    "uses_approved_metric": True,
+                }
+            )
+        if "company_b_sales" in req.user_prompt:
+            assert "company_a_sales" not in req.user_prompt
+            return json.dumps(
+                {
+                    "needs_clarification": False,
+                    "sql": "SELECT SUM(amount) AS total_sales FROM company_b_sales",
+                    "assumptions": [],
+                    "uses_approved_metric": True,
+                }
+            )
+        raise AssertionError(f"Prompt missing expected company table: {req.user_prompt[:200]}")
+
+    app.dependency_overrides[get_llm_provider_override] = lambda: FakeLLMProvider(
+        handler=_company_handler
+    )
+
+    client = TestClient(app)
+    tok_a = client.post(
+        "/api/auth/register",
+        json={"email": "owner_a@example.com", "password": "Password123!", "full_name": "Owner A"},
+    ).json()["access_token"]
+    tok_b = client.post(
+        "/api/auth/register",
+        json={"email": "owner_b@example.com", "password": "Password123!", "full_name": "Owner B"},
+    ).json()["access_token"]
+    ws_a = client.get("/api/workspaces", headers={"Authorization": f"Bearer {tok_a}"}).json()[0]["id"]
+    ws_b = client.get("/api/workspaces", headers={"Authorization": f"Bearer {tok_b}"}).json()[0]["id"]
+
+    factory = get_session_factory(settings.app_db_url)
+    with factory() as db:
+        for src_id, ws_id, name, path in (
+            ("src_company_a", ws_a, "Company A DB", db_a),
+            ("src_company_b", ws_a, "Company B DB", db_b),
+            ("src_other_ws", ws_b, "Other Workspace DB", db_b),
+        ):
+            dsn = f"sqlite+pysqlite:///{path.as_posix()}"
+            adp = SqliteAdapter(dsn, readonly_mode=True)
+            adp.connect()
+            try:
+                sh, tbls, rels, _, _, _ = profile_source(adp, include_samples=False)
+            finally:
+                adp.close()
+            db.add(
+                DataSource(
+                    id=src_id,
+                    workspace_id=ws_id,
+                    catalog_id=src_id,
+                    name=name,
+                    dialect="sqlite",
+                    encrypted_dsn=encrypt_secret(dsn, enc_key),
+                    status="verified",
+                    schema_hash=sh,
+                )
+            )
+            db.add(
+                SchemaMetadata(
+                    workspace_id=ws_id,
+                    source_id=src_id,
+                    schema_hash=sh,
+                    send_sample_values=False,
+                    tables_json=json.dumps([t.model_dump() for t in tbls]),
+                    relationships_json=json.dumps([r.model_dump() for r in rels]),
+                    entity_drafts_json="[]",
+                )
+            )
+        db.commit()
+
+    return (
+        client,
+        {
+            "tok_a": tok_a,
+            "tok_b": tok_b,
+            "ws_a": ws_a,
+            "ws_b": ws_b,
+            "src_a": "src_company_a",
+            "src_b": "src_company_b",
+            "src_other": "src_other_ws",
+        },
+        db_a,
+        db_b,
+    )
+
+
+def test_e2e_multi_dataset_isolation_switching_invalid_and_concurrent_requests(
+    tmp_path: Path,
+) -> None:
+    """Priority 2 Scenarios A, B, C, D: independent DBs, invalid/deleted/cross-WS errors, concurrency, and switching."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    client, ctx, db_a, _db_b = _setup_two_company_e2e_app(tmp_path)
+    ha = {"Authorization": f"Bearer {ctx['tok_a']}"}
+
+    # --- Scenario A & D: Ask same question on Dataset A, then switch to Dataset B (cache must NOT bleed!) ---
+    q_same = "What is the sum of amount across all rows?"
+    r_a = client.post(
+        "/api/ask",
+        json={"workspace_id": ctx["ws_a"], "connection_id": ctx["src_a"], "question": q_same},
+        headers=ha,
+    )
+    assert r_a.status_code == 200
+    body_a = r_a.json()
+    assert body_a["status"] == "answered"
+    assert "company_a_sales" in (body_a["sql"] or "")
+    assert float(body_a["answer"]["rows"][0]["total_sales"]) == 1000.0
+
+    r_b = client.post(
+        "/api/ask",
+        json={"workspace_id": ctx["ws_a"], "connection_id": ctx["src_b"], "question": q_same},
+        headers=ha,
+    )
+    assert r_b.status_code == 200
+    body_b = r_b.json()
+    assert body_b["status"] == "answered"
+    assert "company_b_sales" in (body_b["sql"] or "")
+    assert float(body_b["answer"]["rows"][0]["total_sales"]) == 9999.0
+
+    # --- Scenario C: Concurrent requests across Company A and Company B maintain strict DB isolation ---
+    def _ask_target(target_key: str) -> tuple[str, float, str]:
+        src_id = ctx["src_a"] if target_key == "A" else ctx["src_b"]
+        resp = client.post(
+            "/api/ask",
+            json={"workspace_id": ctx["ws_a"], "connection_id": src_id, "question": q_same},
+            headers=ha,
+        )
+        assert resp.status_code == 200
+        d = resp.json()
+        return target_key, float(d["answer"]["rows"][0]["total_sales"]), str(d["sql"] or "")
+
+    with ThreadPoolExecutor(max_workers=6) as pool:
+        results = list(pool.map(_ask_target, ["A", "B", "A", "B", "A", "B"]))
+
+    for target_key, total_val, sql_txt in results:
+        if target_key == "A":
+            assert total_val == 1000.0 and "company_a_sales" in sql_txt
+        else:
+            assert total_val == 9999.0 and "company_b_sales" in sql_txt
+
+    # --- Scenario B: Unknown source_id, cross-workspace source_id, and deleted SQLite DB file ---
+    r_unknown_src = client.post(
+        "/api/ask",
+        json={"workspace_id": ctx["ws_a"], "connection_id": "nonexistent_source", "question": "What is total sales?"},
+        headers=ha,
+    )
+    assert r_unknown_src.status_code == 404
+
+    r_cross_ws = client.post(
+        "/api/ask",
+        json={"workspace_id": ctx["ws_a"], "connection_id": ctx["src_other"], "question": "What is total sales?"},
+        headers=ha,
+    )
+    assert r_cross_ws.status_code == 404
+
+    # Delete Company A's SQLite file on disk -> MUST fail explicitly (no fallback to Company B or demo_shop!)
+    db_a.unlink()
+    r_deleted = client.post(
+        "/api/ask",
+        json={"workspace_id": ctx["ws_a"], "connection_id": ctx["src_a"], "question": "Count rows in company_a_sales"},
+        headers=ha,
+    )
+    assert r_deleted.status_code in (200, 400, 500)
+    if r_deleted.status_code == 200:
+        assert r_deleted.json()["status"] in ("error", "abstained")
+        assert r_deleted.json().get("answer") is None

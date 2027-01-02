@@ -73,6 +73,10 @@ jobs:
         run: |
           alembic upgrade head
           pytest -v
+      - name: Run semantic SQL verifier benchmark
+        env:
+          PYTHONPATH: backend
+        run: python -m eval.semantic_verifier_benchmark --output reports/semantic_verifier/latest.json
 
   frontend:
     runs-on: ubuntu-latest
@@ -102,4 +106,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build production Docker Compose images
-        run: docker compose -f docker-compose.prod.yml build
+        run: |
+          cp .env.production.example .env.production
+          docker compose -f docker-compose.prod.yml build
