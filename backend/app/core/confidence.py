@@ -13,7 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeGuard
 
 import numpy as np
 from sklearn.calibration import CalibratedClassifierCV  # type: ignore[import-untyped]
@@ -29,10 +29,33 @@ ARTIFACT_FORMAT_VERSION = "confidence_artifact.v2"
 FEATURE_SCHEMA_VERSION = "v1.8features"
 CONFIDENCE_FEATURE_SCHEMA_VERSION = FEATURE_SCHEMA_VERSION
 
+SUPPORTED_MODEL_VERSIONS: frozenset[str] = frozenset({CONFIDENCE_MODEL_VERSION})
+SUPPORTED_ARTIFACT_FORMAT_VERSIONS: frozenset[str] = frozenset({ARTIFACT_FORMAT_VERSION})
 APPROVED_MODEL_TYPES: frozenset[str] = frozenset(
     {"logistic_regression_platt", "logistic_regression"}
 )
 APPROVED_CALIBRATION_METHODS: frozenset[str] = frozenset({"sigmoid", "isotonic", "none"})
+APPROVED_ESTIMATOR_CLASSES: dict[str, type[Any]] = {
+    "CalibratedClassifierCV": CalibratedClassifierCV,
+    "LogisticRegression": LogisticRegression,
+}
+MODEL_TYPE_COMPATIBILITY: dict[str, tuple[frozenset[str], frozenset[str]]] = {
+    "logistic_regression_platt": (
+        frozenset({"CalibratedClassifierCV"}),
+        frozenset({"sigmoid", "isotonic"}),
+    ),
+    "logistic_regression": (
+        frozenset({"LogisticRegression"}),
+        frozenset({"none"}),
+    ),
+}
+ALLOWED_CALIBRATION_SPLITS: frozenset[str] = frozenset({"calibration", "dev"})
+EXPECTED_CLASS_LABELS: tuple[int, int] = (0, 1)
+MIN_ARTIFACT_SAMPLES = 10
+MIN_ARTIFACT_CLASS_COUNT = 3
+PROBABILITY_SUM_TOLERANCE = 1e-4
+PROBABILITY_BOUND_TOLERANCE = 1e-9
+_HEX_CHARS = frozenset("0123456789abcdefABCDEF")
 
 FEATURE_NAMES: tuple[str, ...] = (
     "candidate_agreement_ratio",
@@ -193,76 +216,192 @@ def explain_confidence_factors(features: ConfidenceFeatures) -> list[ConfidenceF
     ]
 
 
+def _is_strict_int(value: Any) -> TypeGuard[int]:
+    """Return True only for plain integers (excluding bool, which subclasses int)."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _validate_probability_matrix(probs_raw: Any, *, expected_rows: int) -> tuple[bool, str]:
+    """Validate predict_proba output shape, finiteness, [0, 1] bounds, and row normalization."""
+    try:
+        probs = np.asarray(probs_raw, dtype=float)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Estimator probability output is not numeric: {type(exc).__name__}."
+    if probs.ndim != 2 or probs.shape != (expected_rows, 2):
+        return (
+            False,
+            f"Estimator predict_proba returned invalid shape {probs.shape}; expected ({expected_rows}, 2).",
+        )
+    if not bool(np.all(np.isfinite(probs))):
+        return False, "Estimator predict_proba returned non-finite (NaN/Inf) probability."
+    if bool(np.any(probs < -PROBABILITY_BOUND_TOLERANCE)) or bool(
+        np.any(probs > 1.0 + PROBABILITY_BOUND_TOLERANCE)
+    ):
+        return False, "Estimator predict_proba returned out-of-range probability outside [0, 1]."
+    row_sums = np.sum(probs, axis=1)
+    if bool(np.any(np.abs(row_sums - 1.0) > PROBABILITY_SUM_TOLERANCE)):
+        return False, "Estimator predict_proba row probabilities are not normalized to sum to 1."
+    return True, "ok"
+
+
+def _validate_calibration_split_metadata(raw_split: Any) -> tuple[bool, str]:
+    """Validate calibration_split contains only approved non-test split names."""
+    if not isinstance(raw_split, str) or not raw_split.strip():
+        return False, "Missing required calibration_split metadata."
+    tokens = [s.strip().lower() for s in raw_split.split(",") if s.strip()]
+    if not tokens:
+        return False, "Empty calibration_split metadata."
+    if "test" in tokens:
+        return False, "Held-out 'test' split is forbidden in calibration_split metadata."
+    invalid = [t for t in tokens if t not in ALLOWED_CALIBRATION_SPLITS]
+    if invalid:
+        return (
+            False,
+            f"Unsupported calibration_split value(s) {invalid}; allowed: {sorted(ALLOWED_CALIBRATION_SPLITS)}.",
+        )
+    return True, "ok"
+
+
 def validate_confidence_artifact(artifact: Any) -> tuple[bool, str]:
-    """Validate structure, versions, feature order, class ordering, metadata, and estimator output contract."""
+    """Validate structure, versions, estimator runtime type, feature order, classes, metadata, and probabilities."""
     if not isinstance(artifact, ConfidenceModelArtifact):
         return False, "Artifact is not a ConfidenceModelArtifact instance."
-    if getattr(artifact, "artifact_format_version", None) != ARTIFACT_FORMAT_VERSION:
-        return (
-            False,
-            f"Unsupported artifact_format_version '{getattr(artifact, 'artifact_format_version', None)}'.",
-        )
-    if not isinstance(artifact.version, str) or not artifact.version.strip():
-        return False, "Missing required model version."
-    if artifact.model_type not in APPROVED_MODEL_TYPES:
-        return False, f"Unsupported model_type '{artifact.model_type}'."
-    if getattr(artifact, "calibration_method", None) not in APPROVED_CALIBRATION_METHODS:
-        return (
-            False,
-            f"Unsupported calibration_method '{getattr(artifact, 'calibration_method', None)}'.",
-        )
-    if tuple(artifact.feature_names) != FEATURE_NAMES:
-        return False, "Feature names or exact feature ordering do not match FEATURE_NAMES."
-    if getattr(artifact, "feature_schema_version", None) != FEATURE_SCHEMA_VERSION:
-        return (
-            False,
-            f"Incompatible feature_schema_version '{getattr(artifact, 'feature_schema_version', None)}'.",
-        )
-    if tuple(getattr(artifact, "class_labels", ())) != (0, 1):
-        return False, f"Invalid class_labels ordering: {getattr(artifact, 'class_labels', None)}."
 
-    cal_split = str(getattr(artifact, "calibration_split", "") or "").strip().lower()
-    if not cal_split or "test" in {s.strip() for s in cal_split.split(",")}:
-        return False, f"Invalid calibration_split metadata '{cal_split}'."
-    if not str(getattr(artifact, "dataset_hash", "") or "").strip():
-        return False, "Missing required dataset_hash provenance."
-    if not str(getattr(artifact, "trained_at_utc", "") or "").strip():
-        return False, "Missing required trained_at_utc provenance."
+    fmt_ver = getattr(artifact, "artifact_format_version", None)
+    if fmt_ver not in SUPPORTED_ARTIFACT_FORMAT_VERSIONS:
+        return False, f"Unsupported artifact_format_version '{fmt_ver}'."
+
+    model_ver = getattr(artifact, "version", None)
+    if not isinstance(model_ver, str) or model_ver not in SUPPORTED_MODEL_VERSIONS:
+        return False, f"Unsupported model version '{model_ver}'."
+
+    model_type = getattr(artifact, "model_type", None)
+    if model_type not in APPROVED_MODEL_TYPES:
+        return False, f"Unsupported model_type '{model_type}'."
+
+    cal_method = getattr(artifact, "calibration_method", None)
+    if cal_method not in APPROVED_CALIBRATION_METHODS:
+        return False, f"Unsupported calibration_method '{cal_method}'."
+
+    est_type_name = getattr(artifact, "estimator_type", None)
+    if not isinstance(est_type_name, str) or est_type_name not in APPROVED_ESTIMATOR_CLASSES:
+        return False, f"Unsupported estimator_type '{est_type_name}'."
+
+    allowed_estimators, allowed_cal_methods = MODEL_TYPE_COMPATIBILITY[model_type]
+    if est_type_name not in allowed_estimators:
+        return (
+            False,
+            f"Estimator type '{est_type_name}' is incompatible with model_type '{model_type}'.",
+        )
+    if cal_method not in allowed_cal_methods:
+        return (
+            False,
+            f"Calibration method '{cal_method}' is incompatible with model_type '{model_type}'.",
+        )
+
+    feat_names = getattr(artifact, "feature_names", None)
+    if not isinstance(feat_names, (tuple, list)) or tuple(feat_names) != FEATURE_NAMES:
+        return False, "Feature names or exact feature ordering do not match FEATURE_NAMES."
+
+    feat_schema_ver = getattr(artifact, "feature_schema_version", None)
+    if feat_schema_ver != FEATURE_SCHEMA_VERSION:
+        return False, f"Incompatible feature_schema_version '{feat_schema_ver}'."
+
+    class_labels = getattr(artifact, "class_labels", None)
     if (
-        artifact.sample_count < 10
-        or artifact.positive_count < 3
-        or artifact.negative_count < 3
-        or (artifact.positive_count + artifact.negative_count) != artifact.sample_count
+        not isinstance(class_labels, (tuple, list))
+        or len(class_labels) != 2
+        or not all(_is_strict_int(c) for c in class_labels)
+        or tuple(class_labels) != EXPECTED_CLASS_LABELS
+    ):
+        return False, f"Invalid class_labels ordering: {class_labels!r}; expected {EXPECTED_CLASS_LABELS}."
+
+    split_ok, split_reason = _validate_calibration_split_metadata(
+        getattr(artifact, "calibration_split", None)
+    )
+    if not split_ok:
+        return False, split_reason
+
+    ds_hash = getattr(artifact, "dataset_hash", None)
+    if (
+        not isinstance(ds_hash, str)
+        or len(ds_hash.strip()) < 16
+        or not all(ch in _HEX_CHARS for ch in ds_hash.strip())
+    ):
+        return False, "Missing or malformed hex dataset_hash provenance."
+
+    trained_at = getattr(artifact, "trained_at_utc", None)
+    if not isinstance(trained_at, str) or not trained_at.strip():
+        return False, "Missing required trained_at_utc provenance."
+    try:
+        parsed_ts = datetime.fromisoformat(trained_at.strip())
+    except ValueError:
+        return False, "Malformed ISO-8601 trained_at_utc timestamp."
+    if parsed_ts.tzinfo is None:
+        return False, "trained_at_utc timestamp must include timezone information."
+
+    sample_cnt = getattr(artifact, "sample_count", None)
+    pos_cnt = getattr(artifact, "positive_count", None)
+    neg_cnt = getattr(artifact, "negative_count", None)
+    if (
+        not _is_strict_int(sample_cnt)
+        or not _is_strict_int(pos_cnt)
+        or not _is_strict_int(neg_cnt)
+        or sample_cnt < MIN_ARTIFACT_SAMPLES
+        or pos_cnt < MIN_ARTIFACT_CLASS_COUNT
+        or neg_cnt < MIN_ARTIFACT_CLASS_COUNT
+        or (pos_cnt + neg_cnt) != sample_cnt
     ):
         return False, "Invalid sample/class count provenance metadata."
 
-    est = artifact.estimator
-    if est is None or not callable(getattr(est, "predict_proba", None)):
+    est = getattr(artifact, "estimator", None)
+    expected_cls = APPROVED_ESTIMATOR_CLASSES[est_type_name]
+    if est is None or type(est) is not expected_cls:
+        return (
+            False,
+            f"Actual estimator runtime type '{type(est).__name__}' does not match declared estimator_type '{est_type_name}'.",
+        )
+    if not callable(getattr(est, "predict_proba", None)):
         return False, "Estimator does not implement callable predict_proba()."
 
-    est_classes = getattr(est, "classes_", None)
-    if est_classes is not None:
-        try:
-            cls_tuple = tuple(int(c) for c in est_classes)
-        except Exception:  # noqa: BLE001
-            return False, "Estimator classes_ could not be converted to binary integer labels."
-        if cls_tuple != (0, 1):
-            return False, f"Estimator classes_ ordering must be (0, 1), got {cls_tuple}."
+    if isinstance(est, CalibratedClassifierCV):
+        est_method = getattr(est, "method", None)
+        if est_method != cal_method:
+            return (
+                False,
+                f"CalibratedClassifierCV method '{est_method}' does not match artifact calibration_method '{cal_method}'.",
+            )
 
-    # Probe estimator probability output shape, finiteness, bounds, and simplex sum
+    est_classes = getattr(est, "classes_", None)
+    if est_classes is None:
+        return False, "Estimator is missing required classes_ attribute."
     try:
-        probe_vec = np.full((1, len(FEATURE_NAMES)), 0.5, dtype=float)
-        probs = np.asarray(est.predict_proba(probe_vec), dtype=float)
+        cls_list = list(est_classes)
+        if len(cls_list) != 2 or any(isinstance(c, (bool, np.bool_)) for c in cls_list):
+            return False, f"Estimator classes_ must be exact binary integers {EXPECTED_CLASS_LABELS}."
+        cls_tuple = tuple(int(c) for c in cls_list)
+    except Exception:  # noqa: BLE001
+        return False, "Estimator classes_ could not be converted to binary integer labels."
+    if cls_tuple != EXPECTED_CLASS_LABELS:
+        return False, f"Estimator classes_ ordering must be {EXPECTED_CLASS_LABELS}, got {cls_tuple}."
+
+    # Probe estimator probability output across boundary & neutral feature vectors
+    try:
+        probe_mat = np.array(
+            [
+                [0.5] * len(FEATURE_NAMES),
+                [0.0] * len(FEATURE_NAMES),
+                [1.0] * len(FEATURE_NAMES),
+            ],
+            dtype=float,
+        )
+        probs_raw = est.predict_proba(probe_mat)
     except Exception as exc:  # noqa: BLE001
         return False, f"Estimator probe predict_proba failed: {type(exc).__name__}."
-    if probs.ndim != 2 or probs.shape != (1, 2):
-        return False, f"Estimator predict_proba returned invalid shape {probs.shape}; expected (1, 2)."
-    if not bool(np.all(np.isfinite(probs))):
-        return False, "Estimator predict_proba returned non-finite (NaN/Inf) probability."
-    if bool(np.any(probs < -1e-6)) or bool(np.any(probs > 1.0 + 1e-6)):
-        return False, "Estimator predict_proba returned out-of-range probability outside [0, 1]."
-    if abs(float(np.sum(probs[0])) - 1.0) > 1e-2:
-        return False, "Estimator predict_proba probabilities do not sum to 1."
+
+    probs_ok, probs_reason = _validate_probability_matrix(probs_raw, expected_rows=3)
+    if not probs_ok:
+        return False, probs_reason
 
     return True, "ok"
 
@@ -343,10 +482,11 @@ def score_confidence(
     if artifact is not None and is_valid_confidence_artifact(artifact):
         try:
             vec = np.asarray([features.to_vector()], dtype=float)
-            probs = artifact.estimator.predict_proba(vec)
-            raw_prob = float(probs[0, 1])
-            if not math.isfinite(raw_prob) or raw_prob < -1e-6 or raw_prob > 1.0 + 1e-6:
-                raise ValueError(f"Estimator returned invalid probability: {raw_prob}")
+            probs_raw = artifact.estimator.predict_proba(vec)
+            probs_ok, probs_reason = _validate_probability_matrix(probs_raw, expected_rows=1)
+            if not probs_ok:
+                raise ValueError(probs_reason)
+            raw_prob = float(np.asarray(probs_raw, dtype=float)[0, 1])
             score = round(max(0.0, min(1.0, raw_prob)), 4)
             mode = "calibrated_model"
         except Exception as exc:  # noqa: BLE001
@@ -666,10 +806,11 @@ def train_platt_confidence_artifact(
     calibration_split: str = "calibration",
 ) -> ConfidenceModelArtifact:
     """Fit Platt-scaled logistic regression (preferred over isotonic for N < 1,000) with provenance."""
-    if calibration_split.strip().lower() == "test":
-        raise ValueError("Refused to fit confidence artifact on held-out 'test' split.")
+    split_ok, split_reason = _validate_calibration_split_metadata(calibration_split)
+    if not split_ok:
+        raise ValueError(f"Refused to fit confidence artifact: {split_reason}")
     pos_count, neg_count = _validate_training_arrays(
-        x_matrix, y_labels, min_samples=10, min_class_count=3
+        x_matrix, y_labels, min_samples=MIN_ARTIFACT_SAMPLES, min_class_count=MIN_ARTIFACT_CLASS_COUNT
     )
     inner_cv = max(2, min(3, pos_count, neg_count))
     platt = CalibratedClassifierCV(
