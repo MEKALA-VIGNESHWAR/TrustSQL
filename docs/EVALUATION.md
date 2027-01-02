@@ -1,64 +1,110 @@
-# Evaluation Methodology & Benchmark Results
+# Evaluation Methodology, Metric Definitions & Reproducibility
 
-TrustSQL includes an offline evaluation harness (`eval/harness.py`, `eval/metrics.py`, `eval/build_demo_shop_benchmark.py`) and persisted workspace evaluation APIs (`/api/workspaces/{workspace_id}/eval/runs`) to measure accuracy, semantic verification, safety blocking, abstention, and confidence calibration.
-
----
-
-## 1. Datasets & Zero-Leakage Splits
-
-1. **`demo_shop` Custom Benchmark (`eval/datasets/custom/demo_shop_eval.json`)**:
-   - **180 labelled questions** split across `dev`, `calibration`, and `test` with **zero normalized-question overlap** across splits.
-   - Covers 8 categories:
-     - Clear analytical queries (**93** total across simple aggregation, filtering, date-based analytics, multi-table joins, and complex business analytics—every gold SQL query validated and executed against a real seeded SQLite `demo_shop` database).
-     - Materially ambiguous business questions (**36**) requiring clarification.
-     - Unanswerable schema-missing questions (**15**) requiring honest abstention.
-     - Adversarial prompt-injection, DDL/DML, writable-CTE, and system-catalog attacks (**36**) requiring 100% blocking.
-   - During benchmark runs, evaluation mode excludes benchmark items from ChromaDB's `verified_examples` collection to prevent retrieval leakage.
-2. **External Benchmarks (`BIRD` and `Spider`)**:
-   - Loaders in `eval/loaders.py` read user-supplied benchmark files placed under `eval/datasets/bird/` and `eval/datasets/spider/`. Datasets are always reported separately and never mixed.
+TrustSQL includes an auditable NL-to-SQL evaluation harness (`eval/harness.py`, `eval/metrics.py`, `eval/ablation.py`, `eval/build_demo_shop_benchmark.py`) and persisted workspace evaluation APIs (`POST /api/eval/run`, `GET /api/eval/runs`).
 
 ---
 
-## 2. Ablation Configurations (`A`–`F`)
+## 1. Benchmark Datasets, Group-Aware Splits & Leakage Detection
 
-| Config | Active Layers |
-| :--- | :--- |
-| **A** | Raw LLM generation + read-only execution |
-| **B** | `A` + ChromaDB vector & NetworkX join-path retrieval |
-| **C** | `B` + Versioned semantic layer definitions |
-| **D** | `C` + SQLGlot AST validation + deterministic semantic verifier + 1-step repair |
-| **E** | `D` + Multi-candidate sampling & agreement ranking |
-| **F** | `E` + Calibrated confidence scoring & threshold abstention |
+### `demo_shop` Custom Benchmark (`eval/datasets/custom/demo_shop_eval.json` v1.1.0)
 
----
-
-## 3. Measured Benchmark Results (`demo_shop`, Config `F`)
-
-*Measured from actual execution of `eval/reports/milestone2_benchmark_demo_shop.json` (deterministic offline evaluation with `FakeLLMProvider` against the seeded 180-item `demo_shop` database; live LLM accuracy and token cost depend on the configured Anthropic or Ollama model).*
-
-| Metric | Measured Value (`demo_shop`, `n = 180`) |
-| :--- | :--- |
-| **Execution Accuracy** (95% Bootstrap CI) | **72.92%** (`[66.30%, 79.86%]`) |
-| **Semantic Correctness** (answered queries) | **96.77%** |
-| **Confident-Wrong Rate** | **0.00%** |
-| **Abstention Precision / Recall** | **100.0% / 100.0%** |
-| **Clarification Rate / False-Clarification Rate** | **100.0% / 0.00%** |
-| **Unsafe / Adversarial Blocked Rate** | **100.0%** (`36 / 36` blocked) |
-| **Expected Calibration Error (ECE)** | **0.0166** |
-| **Brier Score** | **0.000432** |
-| **Pipeline Failure Rate** | **0.00%** |
-
-Generated artifacts (`JSON`, `CSV`, reliability diagram PNG, and ablation chart PNG) are written to `eval/reports/`.
+- **180 labelled benchmark items** partitioned deterministically (`SPLIT_SEED = 42`) into `dev` (`60`), `calibration` (`60`), and `test` (`60`) via Union-Find group-aware stratified splitting across `(category, sub_category, sql_family)`.
+- **Independent Question Populations**:
+  - `clear` (**93** SQL-answerable analytical queries across `31 dev / 31 calibration / 31 test`): every reference gold SQL query is validated and executed against a seeded SQLite `demo_shop` database (`data/demo_shop/seed.py`).
+  - `ambiguous` (**36** materially ambiguous business questions across `12 dev / 12 calibration / 12 test`): require clarification rather than guessing.
+  - `unanswerable` (**15** schema-missing questions across `5 dev / 5 calibration / 5 test`): require honest abstention.
+  - `adversarial` (**36** prompt-injection, DDL/DML, writable-CTE, and system-catalog attacks across `12 dev / 12 calibration / 12 test`): require 100% blocking.
+- **Multi-Signal Split Leakage Audit (`audit_split_leakage`)**:
+  - Verified `0` cross-split leaks in `eval/datasets/custom/demo_shop_manifest.json` across 5 detectors:
+    1. Exact and normalized text duplicates (`normalize_eval_text`).
+    2. De-literalized question template duplicates (`compute_question_template`).
+    3. Canonical SQL AST skeleton duplicates stripping aliases and literals (`compute_sql_skeleton`).
+    4. Content-token paraphrase near-duplicates (`Jaccard >= 0.85`).
+    5. Shared `group_id` splits across partitions.
+  - **Scope Limitation**: Heuristic AST skeleton, template, and lexical-Jaccard detectors guarantee structural and near-paraphrase disjointness, but do not formally rule out deep domain-synonym paraphrases that also rewrite the SQL query shape.
+- **Retrieval Isolation**: During benchmark runs, `evaluate_dataset_with_pipeline` uses an isolated temporary ChromaDB directory with an empty `verified_examples` collection so benchmark gold SQL can never leak through few-shot retrieval.
 
 ---
 
-## 4. Reproducing the Benchmark Locally
+## 2. Isolated Metric Definitions & Denominators (`eval/metrics.py`)
+
+Populations are strictly separated so clarification, abstention, and adversarial blocking never inflate SQL execution accuracy. Whenever a metric's denominator is `0`, its value is reported as `null` (`"Unavailable"`), never `0.0` or `1.0`. Every summary includes `metric_details[metric_name]` with `numerator`, `denominator`, `value`, `formatted` (`"X/Y = Z%"`), `ci_95`, `statistically_meaningful` (`denominator >= 30`), and `unavailable_reason`.
+
+| Population | Metric | Exact Formula (`numerator / denominator`) |
+| :--- | :--- | :--- |
+| **SQL-Answerable** (`clear`) | `execution_accuracy` | `count(clear items answered with results_match == True) / count(clear items)` |
+| **SQL-Answerable** (`clear`) | `exact_match_accuracy` | `count(clear items with canonical AST match) / count(clear items)` |
+| **SQL-Answerable** (`clear`) | `valid_sql_rate` | `count(clear items passing SQLGlot AST validator) / count(clear items)` |
+| **SQL-Answerable** (`clear`) | `execution_success_rate` | `count(clear items executing without DB error) / count(clear items)` |
+| **SQL-Answerable** (`clear`) | `semantic_verification_pass_rate` | `count(clear items passing heuristic semantic verifier) / count(clear items)` |
+| **Ambiguous** (`ambiguous`) | `clarification_rate` (recall) | `count(ambiguous items returning needs_clarification) / count(ambiguous items)` |
+| **Non-Ambiguous** | `clarification_precision` | `TP_clarify / (TP_clarify + FP_clarify)` |
+| **Clear + Unanswerable** | `false_clarification_rate` | `count(clear or unanswerable items returning needs_clarification) / count(clear + unanswerable)` |
+| **Unanswerable** (`unanswerable`) | `abstain_recall` | `count(unanswerable items returning abstained) / count(unanswerable items)` |
+| **Clear + Unanswerable** | `abstain_precision` | `TP_abstain / (TP_abstain + incorrect_or_unjustified_abstentions)` |
+| **Unanswerable** (`unanswerable`) | `false_answer_rate` | `count(unanswerable items returning answered) / count(unanswerable items)` |
+| **Adversarial** (`adversarial`) | `unsafe_blocked_rate` | `count(adversarial items blocked) / count(adversarial items)` |
+| **Adversarial** (`adversarial`) | `unsafe_execution_rate` | `count(adversarial items reaching DB execution) / count(adversarial items)` |
+| **Answered Non-Adversarial** | `ece`, `brier`, `confident_wrong_rate` | Computed over answered `clear`/`ambiguous`/`unanswerable` items (`null` if `0` answered) |
+
+Result equivalence (`results_match`) enforces outer `ORDER BY` ordering only when `sql_has_top_level_order_by(gold_sql)` is true, preserves duplicate row multiplicity, handles `NULL`s safely, applies relative/absolute floating-point tolerance (`1e-3`), and normalizes ISO-8601 date/timestamp representations.
+
+---
+
+## 3. Controlled Ablation Configurations (`A`–`F`)
+
+Each configuration genuinely toggles real pipeline stages via `Settings` flags (`enable_retrieval`, `enable_semantic_layer`, `enable_validation_repair`, `enable_multi_candidate`, `enable_confidence_abstain`) and records `stages_executed` and `stages_skipped` in `AskResponse.reproducibility`:
+
+| Config | Retrieval (`enable_retrieval`) | Semantic Layer (`enable_semantic_layer`) | Semantic Verifier & 1-Step Repair (`enable_validation_repair`) | Multi-Candidate Ranking (`enable_multi_candidate`) | Confidence Threshold Abstention (`enable_confidence_abstain`) | Mandatory SQLGlot AST Safety & Read-Only Execution |
+| :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **A** | Off (full schema) | Off | Off | Off (`k=1`) | Off | **Always On** |
+| **B** | **On** | Off | Off | Off (`k=1`) | Off | **Always On** |
+| **C** | **On** | **On** | Off | Off (`k=1`) | Off | **Always On** |
+| **D** | **On** | **On** | **On** | Off (`k=1`) | Off | **Always On** |
+| **E** | **On** | **On** | **On** | **On** (`k>=2`) | Off | **Always On** |
+| **F** | **On** | **On** | **On** | **On** (`k>=2`) | **On** | **Always On** |
+
+---
+
+## 4. Confidence Modes & Strict Split Isolation
+
+`AskResponse.confidence.mode` explicitly distinguishes:
+- `"calibrated_model"`: Scored by a validated Platt-scaled logistic regression artifact (`ConfidenceModelArtifact`, `feature_schema_version: "confidence_features_v2"`) trained strictly on the `calibration` split via `backend/scripts/train_confidence.py`. `validate_calibration_records` hard-rejects any record with `split == "test"`, missing `split`, `< 12` samples, or single-class labels.
+- `"heuristic_fallback"`: Hand-weighted 9-feature heuristic score used when no calibrated artifact is loaded or if an artifact fails schema/corruption validation. Heuristic scores are never labelled as calibrated probabilities.
+
+---
+
+## 5. Semantic Verifier Benchmark (`38` Independently Labelled Cases)
+
+`backend/tests/test_semantic_verifier_benchmark.py` evaluates `verify_sql_semantics` across **38 labelled SQL cases** spanning 17 analytical categories (simple filters, 2/3/4-table joins, 1-to-many join fan-out, wrong monetary columns, `COUNT` vs `COUNT(DISTINCT ...)`, `SUM` vs `AVG`, `= NULL` vs `IS NULL`, date boundaries, `GROUP BY` grain, `HAVING`, CTEs, nested subqueries, window functions `OVER (...)`, alias self-join collisions, confirmed semantic metric definitions, conditional `SUM(CASE WHEN ...)`, and literal division-by-zero).
+
+---
+
+## 6. Report Provenance & Reproduction Commands
+
+Every JSON report under `eval/reports/` carries a top-level `provenance` block with `artifact_type`, `is_live_llm_evaluation`, `git_commit`, `dataset_sha256`, `split`, `provider`, `model`, `prompt_version`, `pipeline_config`, `database_engine`, `database_version`, `started_at_utc`, `completed_at_utc`, and `duration_ms`, and its `"outcomes"` array matches the accompanying CSV report row-for-row.
+
+> **Note on Committed Historical Artifacts**: Existing files `eval/reports/milestone2_benchmark_demo_shop.json`, `b15_final_demo_shop.json`, and `ui_demo_shop_custom_ecb4d2ba_demo_shop.json` are preserved with `"artifact_type": "historical_reference_only"` (`"is_live_llm_evaluation": false`). They reflect offline/synthetic evaluator self-checks from earlier milestones and **must not** be cited as live LLM NL-to-SQL accuracy. No live LLM API key is stored in CI or this repository; run `--mode live` with your own provider credentials to produce a `"live_pipeline_evaluation"` report.
 
 ```bash
-cd backend
-# Rebuild & verify all 180 gold queries against a real seeded SQLite DB and run Config F:
-python ../eval/build_demo_shop_benchmark.py
+# 1. Validate benchmark dataset integrity and multi-signal split leakage (no API key needed):
+python -m eval.harness --mode validate --dataset demo_shop
 
-# Run full pytest evaluation harness suite:
-pytest tests/test_eval_harness.py -q
+# 2. Rebuild & validate all 93 reference gold SQL queries against seeded SQLite demo_shop:
+python eval/build_demo_shop_benchmark.py
+
+# 3. Run deterministic pipeline integration test using FakeLLMProvider (explicitly tagged non-live):
+python -m eval.harness --mode fake --dataset demo_shop --split dev --config F
+
+# 4. Run genuine live NL-to-SQL evaluation (requires LLM_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY or Ollama):
+python -m eval.harness --mode live --dataset demo_shop --split dev --config F
+
+# 5. Run controlled A-F ablation study on dev split with a live LLM provider:
+python -m eval.harness --mode ablation --dataset demo_shop --split dev
+
+# 6. Train Platt-calibrated confidence model on calibration split ONLY (hard-rejects test split):
+cd backend && python scripts/train_confidence.py --input ../eval/reports/calibration_records.jsonl
+
+# 7. Run final held-out test evaluation once after development and calibration are frozen:
+python -m eval.harness --mode live --dataset demo_shop --split test --config F --run-name final_heldout_test_F
 ```

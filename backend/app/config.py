@@ -68,6 +68,11 @@ class Settings(BaseSettings):
 
     # Pipeline & safety settings
     num_candidates: int = Field(default=3, ge=1, le=5)
+    enable_retrieval: bool = True
+    enable_semantic_layer: bool = True
+    enable_validation_repair: bool = True
+    enable_multi_candidate: bool = True
+    enable_confidence_abstain: bool = True
     query_timeout_s: int = Field(default=10, ge=1, le=120)
     row_limit: int = Field(default=1000, ge=1, le=10000)
     cost_threshold: int = Field(default=100000, ge=1)

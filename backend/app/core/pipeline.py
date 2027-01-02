@@ -363,21 +363,51 @@ async def run_ask_pipeline(
             SchemaMetadata.workspace_id == workspace_id,
         )
     )
-    semantic_row = db.scalar(
-        select(SemanticLayerVersion)
-        .where(
-            SemanticLayerVersion.source_id == source.id,
-            SemanticLayerVersion.workspace_id == workspace_id,
+    executed_stages: list[str] = ["sql_safety_validation"]
+    skipped_stages: list[str] = []
+
+    if settings.enable_semantic_layer:
+        semantic_row = db.scalar(
+            select(SemanticLayerVersion)
+            .where(
+                SemanticLayerVersion.source_id == source.id,
+                SemanticLayerVersion.workspace_id == workspace_id,
+            )
+            .order_by(SemanticLayerVersion.version.desc())
         )
-        .order_by(SemanticLayerVersion.version.desc())
-    )
-    semantic_version = semantic_row.version if semantic_row else 0
-    semantic_status = semantic_row.status if semantic_row else "inferred"
-    semantic_layer = (
-        SemanticLayerPayload.model_validate_json(semantic_row.definition_json)
-        if semantic_row
-        else None
-    )
+        semantic_version = semantic_row.version if semantic_row else 0
+        semantic_status = semantic_row.status if semantic_row else "inferred"
+        semantic_layer = (
+            SemanticLayerPayload.model_validate_json(semantic_row.definition_json)
+            if semantic_row
+            else None
+        )
+        executed_stages.append("semantic_layer")
+    else:
+        semantic_version = 0
+        semantic_status = "disabled"
+        semantic_layer = None
+        skipped_stages.append("semantic_layer")
+
+    if settings.enable_retrieval:
+        executed_stages.append("retrieval")
+    else:
+        skipped_stages.append("retrieval")
+
+    if settings.enable_validation_repair:
+        executed_stages.append("validation_repair")
+    else:
+        skipped_stages.append("validation_repair")
+
+    if settings.enable_multi_candidate and settings.num_candidates > 1:
+        executed_stages.append("multi_candidate")
+    else:
+        skipped_stages.append("multi_candidate")
+
+    if settings.enable_confidence_abstain:
+        executed_stages.append("confidence_abstain")
+    else:
+        skipped_stages.append("confidence_abstain")
 
     schema_hash = schema_meta.schema_hash if schema_meta else source.schema_hash
     repro = {
@@ -386,6 +416,8 @@ async def run_ask_pipeline(
         "prompt_version": PROMPT_VERSION,
         "model": settings.llm_model,
         "fast_model": settings.llm_model_fast,
+        "stages_executed": ",".join(executed_stages),
+        "stages_skipped": ",".join(skipped_stages),
     }
 
     effective_question = question.strip()
@@ -573,9 +605,12 @@ async def run_ask_pipeline(
             relationships=relationships,
             include_samples=include_samples,
         )
-        semantic_context, matched_metric_names = _build_rich_semantic_context(
-            effective_question, semantic_layer
-        )
+        if settings.enable_semantic_layer:
+            semantic_context, matched_metric_names = _build_rich_semantic_context(
+                effective_question, semantic_layer
+            )
+        else:
+            semantic_context, matched_metric_names = "", []
 
         # Compute real lexical relevance baseline (never a hardcoded constant)
         lexical_relevance = compute_lexical_schema_relevance(
@@ -584,117 +619,118 @@ async def run_ask_pipeline(
             [c.name for t in tables for c in t.columns],
         )
 
-        # Retrieval: surface join paths + verified examples + value hints with real cosine scores
+        # Retrieval: surface join paths + verified examples + value hints (bypassed when enable_retrieval=False)
         examples_context = ""
         has_verified_examples = False
-        retrieval_top_score = lexical_relevance
+        retrieval_top_score = lexical_relevance if settings.enable_retrieval else 0.0
         verified_example_similarity = 0.0
-        ret_cm = metrics_registry.measure_stage(
-            "retrieval", stage_timings, {"dialect": dialect, "source_id": source.id}
-        )
-        ret_cm.__enter__()
-        try:
-            join_edges: list[JoinEdge] = [
-                JoinEdge(
-                    from_table=rel.from_table,
-                    from_column=rel.from_column,
-                    to_table=rel.to_table,
-                    to_column=rel.to_column,
-                    origin=rel.origin,
-                    approved=True,
-                )
-                for rel in relationships
-                if rel.origin in ("enforced", "user_confirmed")
-            ]
-            if semantic_layer is not None:
-                for srel in semantic_layer.relationships:
-                    if srel.status == "confirmed":
-                        join_edges.append(
-                            JoinEdge(
-                                from_table=srel.from_table,
-                                from_column=srel.from_column,
-                                to_table=srel.to_table,
-                                to_column=srel.to_column,
-                                origin="inferred",
-                                approved=True,
-                            )
-                        )
-
-            sample_value_docs: list[ColumnValueDoc] = []
-            if include_samples:
-                for tbl in tables:
-                    for col in tbl.columns:
-                        for sv in col.sample_values[:5]:
-                            if sv and len(sv) <= 80:
-                                sample_value_docs.append(
-                                    ColumnValueDoc(
-                                        table_name=tbl.name,
-                                        column_name=col.name,
-                                        value=sv,
-                                    )
-                                )
-
-            retriever = build_retriever(
-                settings.chroma_persist_dir,
-                settings.embedding_model,
-                preload_embeddings=settings.retrieval_preload_embeddings,
+        if settings.enable_retrieval:
+            ret_cm = metrics_registry.measure_stage(
+                "retrieval", stage_timings, {"dialect": dialect, "source_id": source.id}
             )
-
-            # Sync any persisted VerifiedExample DB rows into Chroma if not yet present
-            db_examples = db.scalars(
-                select(VerifiedExample)
-                .where(
-                    VerifiedExample.workspace_id == query_log.workspace_id,
-                    VerifiedExample.source_id == source.id,
-                )
-                .order_by(VerifiedExample.created_at.desc())
-                .limit(20)
-            ).all()
-            if db_examples:
-                retriever.index_verified_examples(
-                    query_log.workspace_id,
-                    source.id,
-                    [
-                        VerifiedExampleDoc(
-                            example_id=str(ex.id),
-                            question=ex.question,
-                            sql=ex.sql,
-                            is_benchmark=False,
-                        )
-                        for ex in db_examples
-                    ],
-                )
-
-            retrieval_result = retriever.retrieve(
-                workspace_id=query_log.workspace_id,
-                source_id=source.id,
-                question=effective_question,
-                top_k=settings.retrieval_top_k,
-                join_edges=join_edges or None,
-                high_cardinality_values=sample_value_docs or None,
-            )
-            examples_context = format_retrieval_context(retrieval_result)
-            has_verified_examples = bool(retrieval_result.verified_examples)
-            retrieval_top_score = max(retrieval_result.top_schema_score, lexical_relevance)
-            verified_example_similarity = retrieval_result.top_example_similarity
-            if len(tables) > 8 and retrieval_result.expanded_tables:
-                keep = {t.lower() for t in retrieval_result.expanded_tables}
-                filtered = [t for t in tables if t.name.lower() in keep]
-                if filtered:
-                    filtered_rels = [
-                        r
-                        for r in relationships
-                        if r.from_table.lower() in keep and r.to_table.lower() in keep
-                    ]
-                    schema_context, _ = _build_schema_context(
-                        filtered,
-                        relationships=filtered_rels,
-                        include_samples=include_samples,
+            ret_cm.__enter__()
+            try:
+                join_edges: list[JoinEdge] = [
+                    JoinEdge(
+                        from_table=rel.from_table,
+                        from_column=rel.from_column,
+                        to_table=rel.to_table,
+                        to_column=rel.to_column,
+                        origin=rel.origin,
+                        approved=True,
                     )
-        except Exception:
-            logger.warning("Retrieval failed; continuing with lexical schema score", exc_info=True)
-        finally:
-            ret_cm.__exit__(None, None, None)
+                    for rel in relationships
+                    if rel.origin in ("enforced", "user_confirmed")
+                ]
+                if semantic_layer is not None:
+                    for srel in semantic_layer.relationships:
+                        if srel.status == "confirmed":
+                            join_edges.append(
+                                JoinEdge(
+                                    from_table=srel.from_table,
+                                    from_column=srel.from_column,
+                                    to_table=srel.to_table,
+                                    to_column=srel.to_column,
+                                    origin="inferred",
+                                    approved=True,
+                                )
+                            )
+
+                sample_value_docs: list[ColumnValueDoc] = []
+                if include_samples:
+                    for tbl in tables:
+                        for col in tbl.columns:
+                            for sv in col.sample_values[:5]:
+                                if sv and len(sv) <= 80:
+                                    sample_value_docs.append(
+                                        ColumnValueDoc(
+                                            table_name=tbl.name,
+                                            column_name=col.name,
+                                            value=sv,
+                                        )
+                                    )
+
+                retriever = build_retriever(
+                    settings.chroma_persist_dir,
+                    settings.embedding_model,
+                    preload_embeddings=settings.retrieval_preload_embeddings,
+                )
+
+                # Sync any persisted VerifiedExample DB rows into Chroma if not yet present
+                db_examples = db.scalars(
+                    select(VerifiedExample)
+                    .where(
+                        VerifiedExample.workspace_id == query_log.workspace_id,
+                        VerifiedExample.source_id == source.id,
+                    )
+                    .order_by(VerifiedExample.created_at.desc())
+                    .limit(20)
+                ).all()
+                if db_examples:
+                    retriever.index_verified_examples(
+                        query_log.workspace_id,
+                        source.id,
+                        [
+                            VerifiedExampleDoc(
+                                example_id=str(ex.id),
+                                question=ex.question,
+                                sql=ex.sql,
+                                is_benchmark=False,
+                            )
+                            for ex in db_examples
+                        ],
+                    )
+
+                retrieval_result = retriever.retrieve(
+                    workspace_id=query_log.workspace_id,
+                    source_id=source.id,
+                    question=effective_question,
+                    top_k=settings.retrieval_top_k,
+                    join_edges=join_edges or None,
+                    high_cardinality_values=sample_value_docs or None,
+                )
+                examples_context = format_retrieval_context(retrieval_result)
+                has_verified_examples = bool(retrieval_result.verified_examples)
+                retrieval_top_score = max(retrieval_result.top_schema_score, lexical_relevance)
+                verified_example_similarity = retrieval_result.top_example_similarity
+                if len(tables) > 8 and retrieval_result.expanded_tables:
+                    keep = {t.lower() for t in retrieval_result.expanded_tables}
+                    filtered = [t for t in tables if t.name.lower() in keep]
+                    if filtered:
+                        filtered_rels = [
+                            r
+                            for r in relationships
+                            if r.from_table.lower() in keep and r.to_table.lower() in keep
+                        ]
+                        schema_context, _ = _build_schema_context(
+                            filtered,
+                            relationships=filtered_rels,
+                            include_samples=include_samples,
+                        )
+            except Exception:
+                logger.warning("Retrieval failed; continuing with lexical schema score", exc_info=True)
+            finally:
+                ret_cm.__exit__(None, None, None)
 
         if _is_cancelled(db, query_log.id):
             return _persist_final_response(
@@ -713,6 +749,7 @@ async def run_ask_pipeline(
         _update_stage(db, query_log, "writing_query")
         provider = llm_provider or build_llm_provider(settings)
 
+        effective_candidates = settings.num_candidates if settings.enable_multi_candidate else 1
         default_schema = default_schema_for_dialect(dialect, source.staging_schema or None)
         gen = await generate_and_rank_candidates(
             provider,
@@ -725,7 +762,7 @@ async def run_ask_pipeline(
             allowed_schema=allowed_schema,
             default_schema=default_schema,
             adapter=adapter,
-            num_candidates=settings.num_candidates,
+            num_candidates=effective_candidates,
             row_limit=settings.row_limit,
             cost_threshold=settings.cost_threshold,
             timeout_s=settings.query_timeout_s,
@@ -735,6 +772,7 @@ async def run_ask_pipeline(
             tables=tables,
             relationships=relationships,
             semantic_layer=semantic_layer,
+            enable_validation_repair=settings.enable_validation_repair,
         )
     except Exception as exc:
         logger.exception("Ask pipeline failed", extra={"query_id": query_log.id})
@@ -943,7 +981,7 @@ async def run_ask_pipeline(
         if i.severity == "warning"
     ]
     warnings = list(selected.validation.warnings) + sem_warnings + list(outcome.sanity_flags)
-    if confidence.score < settings.confidence_abstain:
+    if settings.enable_confidence_abstain and confidence.score < settings.confidence_abstain:
         resp = AskResponse(
             status="abstained",
             query_log_id=query_log.id,

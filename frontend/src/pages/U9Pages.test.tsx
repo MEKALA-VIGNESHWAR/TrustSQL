@@ -105,4 +105,49 @@ describe("U9 History, Trust Center, Lab, and Settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dark" }));
     expect(onSelect).toHaveBeenCalledWith("dark");
   });
+
+  it("renders Unavailable instead of 0 for null evaluation metrics and displays FakeLLM provenance badge", async () => {
+    vi.stubEnv("VITE_USE_MOCKS", "false");
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.includes("/api/workspaces")) {
+        return new Response(JSON.stringify([{ id: "ws_1", name: "Main WS" }]), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      if (url.includes("/api/eval/runs")) {
+        return new Response(
+          JSON.stringify([
+            {
+              id: "run_fake_1",
+              name: "ci_fake_integration",
+              dataset: "demo_shop",
+              status: "completed",
+              started_at: "2027-01-01T00:00:00Z",
+              summary: {
+                evaluation_mode: "real_pipeline",
+                is_live_provider: false,
+                provider: "FakeLLMProvider",
+                execution_accuracy: null,
+                confident_wrong_rate: null,
+                ece: null,
+                brier: null,
+                abstain_rate: 0.25,
+                median_latency_ms: 14,
+              },
+            },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response("[]", { status: 200 });
+    });
+
+    wrap(<EvaluationPage />);
+    await waitFor(() => {
+      expect(screen.getByText("FakeLLM Integration Test")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("Unavailable").length).toBeGreaterThanOrEqual(4);
+  });
 });

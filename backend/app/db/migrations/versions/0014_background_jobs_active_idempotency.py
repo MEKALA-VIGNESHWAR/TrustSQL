@@ -23,8 +23,8 @@ def upgrade() -> None:
         "background_jobs",
         ["workspace_id", "job_type", "idempotency_key"],
         unique=True,
-        sqlite_where=sa.text("idempotency_key != '' AND status IN ('queued', 'running')"),
-        postgresql_where=sa.text("idempotency_key <> '' AND status IN ('queued', 'running')"),
+        sqlite_where=sa.text("idempotency_key != '' AND status IN ('queued', 'running', 'succeeded')"),
+        postgresql_where=sa.text("idempotency_key <> '' AND status IN ('queued', 'running', 'succeeded')"),
     )
 
 

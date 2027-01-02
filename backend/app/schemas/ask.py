@@ -13,6 +13,7 @@ AskStatus = Literal[
     "error",
 ]
 ConfidenceLabel = Literal["high", "medium", "low"]
+ConfidenceMode = Literal["calibrated_model", "heuristic_fallback", "unavailable"]
 ChartHint = Literal["kpi", "line", "bar", "table"]
 
 
@@ -45,10 +46,11 @@ class AskAnswerData(BaseModel):
 
 
 class AskConfidence(BaseModel):
-    """Calibrated confidence score and tier label."""
+    """Confidence score, tier label, and provenance mode (calibrated_model vs heuristic_fallback)."""
 
     score: float = Field(..., ge=0.0, le=1.0)
     label: ConfidenceLabel
+    mode: ConfidenceMode = "heuristic_fallback"
 
 
 class ConfidenceFactor(BaseModel):

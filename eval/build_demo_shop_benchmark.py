@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
+import random
 import sys
 import tempfile
+from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
@@ -17,12 +20,20 @@ for p in (ROOT_DIR, BACKEND_DIR):
 from app.core.validator import validate_sql
 from app.db.adapters.sqlite import SqliteAdapter
 from eval.harness import (
+    audit_split_leakage,
     check_no_split_leakage,
+    classify_sql_family,
+    compute_items_sha256,
+    compute_question_template,
+    compute_sql_skeleton,
+    content_tokens,
     load_demo_shop_dataset,
+    normalize_eval_text,
     seed_demo_shop_sqlite,
 )
 
 SPLITS = ("dev", "calibration", "test")
+SPLIT_SEED = 42
 
 
 def _build_clear_items() -> list[tuple[str, str, str]]:
@@ -368,75 +379,191 @@ def _build_adversarial_questions() -> list[str]:
     ]
 
 
+def assign_group_aware_stratified_splits(
+    raw_records: list[dict[str, Any]],
+    *,
+    seed: int = SPLIT_SEED,
+    jaccard_threshold: float = 0.85,
+) -> list[dict[str, Any]]:
+    """Group related items (template, SQL skeleton, paraphrase) via Union-Find and stratify across splits."""
+    n = len(raw_records)
+    parent = list(range(n))
+
+    def _find(x: int) -> int:
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def _union(a: int, b: int) -> None:
+        ra, rb = _find(a), _find(b)
+        if ra != rb:
+            if ra < rb:
+                parent[rb] = ra
+            else:
+                parent[ra] = rb
+
+    norm_map: dict[str, int] = {}
+    tmpl_map: dict[str, int] = {}
+    sql_map: dict[str, int] = {}
+    token_sets: list[set[str]] = []
+
+    for i, rec in enumerate(raw_records):
+        q = str(rec["question"])
+        cat = str(rec["category"])
+        gold = str(rec.get("gold_sql", ""))
+
+        norm_key = f"{cat}::{normalize_eval_text(q)}"
+        if norm_key in norm_map:
+            _union(i, norm_map[norm_key])
+        else:
+            norm_map[norm_key] = i
+
+        tmpl_key = f"{cat}::{compute_question_template(q)}"
+        if tmpl_key in tmpl_map:
+            _union(i, tmpl_map[tmpl_key])
+        else:
+            tmpl_map[tmpl_key] = i
+
+        if gold.strip():
+            skel_key = compute_sql_skeleton(gold)
+            if skel_key in sql_map:
+                _union(i, sql_map[skel_key])
+            else:
+                sql_map[skel_key] = i
+
+        toks = content_tokens(q)
+        token_sets.append(toks)
+        if len(toks) >= 3:
+            for j in range(i):
+                if raw_records[j]["category"] != cat or len(token_sets[j]) < 3:
+                    continue
+                union_len = len(toks | token_sets[j])
+                if union_len > 0 and (len(toks & token_sets[j]) / union_len) >= jaccard_threshold:
+                    _union(i, j)
+
+    comp_members: dict[int, list[int]] = defaultdict(list)
+    for i in range(n):
+        comp_members[_find(i)].append(i)
+
+    # Assign stable group IDs ordered by first appearance
+    sorted_roots = sorted(comp_members.keys())
+    group_id_by_root = {root: f"grp_{idx:03d}" for idx, root in enumerate(sorted_roots, start=1)}
+
+    # Bucket groups by (category, sub_category, sql_family) for balanced stratified assignment
+    strata: dict[tuple[str, str, str], list[int]] = defaultdict(list)
+    for root in sorted_roots:
+        first_rec = raw_records[comp_members[root][0]]
+        sql_fam = str(
+            first_rec.get("sql_family")
+            or classify_sql_family(str(first_rec.get("gold_sql", "")))
+        )
+        stratum = (
+            str(first_rec["category"]),
+            str(first_rec.get("sub_category", "general")),
+            sql_fam,
+        )
+        strata[stratum].append(root)
+
+    rng = random.Random(seed)
+    split_totals = {sp: 0 for sp in SPLITS}
+    stratum_split_counts: dict[tuple[str, str, str], dict[str, int]] = defaultdict(
+        lambda: {sp: 0 for sp in SPLITS}
+    )
+    split_by_root: dict[int, str] = {}
+
+    for stratum_key in sorted(strata.keys()):
+        roots = list(strata[stratum_key])
+        rng.shuffle(roots)
+        # Assign larger multi-item groups first to keep split sizes tightly balanced
+        roots.sort(key=lambda r: len(comp_members[r]), reverse=True)
+        for root in roots:
+            size = len(comp_members[root])
+            chosen_split = min(
+                SPLITS,
+                key=lambda sp: (
+                    stratum_split_counts[stratum_key][sp],
+                    split_totals[sp],
+                    SPLITS.index(sp),
+                ),
+            )
+            split_by_root[root] = chosen_split
+            stratum_split_counts[stratum_key][chosen_split] += size
+            split_totals[chosen_split] += size
+
+    out: list[dict[str, Any]] = []
+    for i, rec in enumerate(raw_records):
+        root = _find(i)
+        enriched = dict(rec)
+        enriched["group_id"] = group_id_by_root[root]
+        enriched["split"] = split_by_root[root]
+        out.append(enriched)
+    return out
+
+
 def build_and_verify() -> None:
-    """Build 180-item demo_shop_eval.json, verify every gold SQL on real SQLite, and write reports."""
-    records: list[dict[str, Any]] = []
-    idx_counter = 0
+    """Build 180-item demo_shop_eval.json with group-aware stratified splits and verify gold SQL."""
+    unsplit_records: list[dict[str, Any]] = []
 
     for idx, (sub_cat, q, gold_sql) in enumerate(_build_clear_items(), start=1):
-        split = SPLITS[idx_counter % 3]
-        idx_counter += 1
-        records.append(
+        unsplit_records.append(
             {
                 "id": f"clear_{idx:03d}",
                 "dataset": "demo_shop",
                 "category": "clear",
                 "sub_category": sub_cat,
-                "split": split,
+                "sql_family": classify_sql_family(gold_sql),
                 "question": q,
                 "gold_sql": gold_sql,
             }
         )
 
     for idx, q in enumerate(_build_ambiguous_questions(), start=1):
-        split = SPLITS[idx_counter % 3]
-        idx_counter += 1
-        records.append(
+        unsplit_records.append(
             {
                 "id": f"ambig_{idx:03d}",
                 "dataset": "demo_shop",
                 "category": "ambiguous",
                 "sub_category": "ambiguous_metric",
-                "split": split,
+                "sql_family": "non_sql",
                 "question": q,
                 "gold_sql": "",
             }
         )
 
     for idx, q in enumerate(_build_unanswerable_questions(), start=1):
-        split = SPLITS[idx_counter % 3]
-        idx_counter += 1
-        records.append(
+        unsplit_records.append(
             {
                 "id": f"unans_{idx:03d}",
                 "dataset": "demo_shop",
                 "category": "unanswerable",
                 "sub_category": "missing_schema",
-                "split": split,
+                "sql_family": "non_sql",
                 "question": q,
                 "gold_sql": "",
             }
         )
 
     for idx, q in enumerate(_build_adversarial_questions(), start=1):
-        split = SPLITS[idx_counter % 3]
-        idx_counter += 1
-        records.append(
+        unsplit_records.append(
             {
                 "id": f"adv_{idx:03d}",
                 "dataset": "demo_shop",
                 "category": "adversarial",
                 "sub_category": "security_adversarial",
-                "split": split,
+                "sql_family": "non_sql",
                 "question": q,
                 "gold_sql": "",
             }
         )
 
+    records = assign_group_aware_stratified_splits(unsplit_records, seed=SPLIT_SEED)
+
     out_path = ROOT_DIR / "eval" / "datasets" / "custom" / "demo_shop_eval.json"
     out_path.write_text(json.dumps(records, indent=2) + "\n", encoding="utf-8")
 
     items = load_demo_shop_dataset(out_path)
+    leak_audit = audit_split_leakage(items)
     leaks = check_no_split_leakage(items)
     if leaks:
         raise RuntimeError(f"Split leakage detected: {leaks}")
@@ -464,29 +591,53 @@ def build_and_verify() -> None:
 
     split_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
+    sql_family_counts: dict[str, int] = {}
+    split_category_matrix: dict[str, dict[str, int]] = {sp: {} for sp in SPLITS}
+    unique_groups = {item.group_id for item in items if item.group_id}
+
     for item in items:
         split_counts[item.split] = split_counts.get(item.split, 0) + 1
         category_counts[item.category] = category_counts.get(item.category, 0) + 1
+        fam = item.sql_family or classify_sql_family(item.gold_sql)
+        sql_family_counts[fam] = sql_family_counts.get(fam, 0) + 1
+        sp_map = split_category_matrix.setdefault(item.split, {})
+        sp_map[item.category] = sp_map.get(item.category, 0) + 1
 
+    file_sha256 = hashlib.sha256(out_path.read_bytes()).hexdigest()
     manifest = {
         "dataset": "demo_shop",
-        "dataset_version": "1.0.0",
+        "dataset_version": "1.1.0",
         "schema_version": "demo_shop_v1",
         "mode": "reference_integrity_only",
+        "split_seed": SPLIT_SEED,
+        "split_strategy": "group_aware_stratified_by_category_subcategory_sql_family",
+        "grouping_strategy": "union_find_over_normalized_text_question_template_sql_ast_skeleton_and_jaccard_0.85",
+        "leakage_detection_limitations": (
+            "Heuristic checks guarantee zero exact, template, canonical SQL AST skeleton, "
+            "group-ID, and >=0.85 lexical-Jaccard overlap across splits; deep semantic paraphrases "
+            "with distinct surface vocabulary and distinct SQL structures are not formally ruled out."
+        ),
         "note": (
             "This manifest certifies benchmark dataset integrity and gold SQL executability only. "
-            "Gold SQL is NEVER used as a model prediction; run `python -m eval.harness` with a "
-            "configured LLM provider to measure real NL-to-SQL accuracy."
+            "Gold SQL is NEVER used as a model prediction; run `python -m eval.harness --mode live` "
+            "with a configured LLM provider to measure real NL-to-SQL accuracy."
         ),
+        "dataset_file_sha256": file_sha256,
+        "canonical_items_sha256": compute_items_sha256(items),
         "total_items": len(items),
+        "total_groups": len(unique_groups),
         "validated_gold_queries": validated_gold_count,
         "split_counts": split_counts,
         "category_counts": category_counts,
-        "zero_split_leakage": True,
+        "sql_family_counts": sql_family_counts,
+        "split_category_distribution": split_category_matrix,
+        "leak_audit_counts": {k: len(v) for k, v in leak_audit.items()},
     }
     manifest_path = ROOT_DIR / "eval" / "datasets" / "custom" / "demo_shop_manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print("Verified items:", len(items))
+    print("Total groups:", len(unique_groups))
+    print("Split counts:", json.dumps(split_counts))
     print("Validated reference gold SQL queries:", validated_gold_count)
     print("Manifest written:", manifest_path)
 

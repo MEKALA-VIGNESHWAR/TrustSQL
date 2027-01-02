@@ -12,12 +12,16 @@ interface BackendEvalRunResponse {
   dataset: string;
   status: string;
   summary: {
-    execution_accuracy?: number;
-    confident_wrong_rate?: number;
-    abstain_rate?: number;
-    median_latency_ms?: number;
-    ece?: number;
-    brier?: number;
+    evaluation_mode?: string;
+    is_live_provider?: boolean;
+    provider?: string;
+    model?: string;
+    execution_accuracy?: number | null;
+    confident_wrong_rate?: number | null;
+    abstain_rate?: number | null;
+    median_latency_ms?: number | null;
+    ece?: number | null;
+    brier?: number | null;
   };
   started_at: string;
 }
@@ -41,12 +45,16 @@ function mapEvalRun(raw: BackendEvalRunResponse): EvalRunSummary {
         ? "demo_shop_custom"
         : (raw.dataset as EvalDatasetId),
     started_at: raw.started_at,
-    execution_accuracy: s.execution_accuracy ?? 0,
-    confident_wrong_rate: s.confident_wrong_rate ?? 0,
-    ece: s.ece ?? 0,
-    brier_score: s.brier ?? 0,
-    abstain_rate: s.abstain_rate ?? 0,
-    median_latency_ms: s.median_latency_ms ?? 0,
+    evaluation_mode: s.evaluation_mode,
+    is_live_provider: s.is_live_provider,
+    provider: s.provider,
+    model: s.model,
+    execution_accuracy: s.execution_accuracy ?? null,
+    confident_wrong_rate: s.confident_wrong_rate ?? null,
+    ece: s.ece ?? null,
+    brier_score: s.brier ?? null,
+    abstain_rate: s.abstain_rate ?? null,
+    median_latency_ms: s.median_latency_ms ?? null,
     ablation: [],
     failures: [],
   };

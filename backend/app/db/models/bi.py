@@ -116,8 +116,8 @@ class BackgroundJob(Base):
             "job_type",
             "idempotency_key",
             unique=True,
-            sqlite_where=text("idempotency_key != '' AND status IN ('queued', 'running')"),
-            postgresql_where=text("idempotency_key <> '' AND status IN ('queued', 'running')"),
+            sqlite_where=text("idempotency_key != '' AND status IN ('queued', 'running', 'succeeded')"),
+            postgresql_where=text("idempotency_key <> '' AND status IN ('queued', 'running', 'succeeded')"),
         ),
     )
 

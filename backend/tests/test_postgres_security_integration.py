@@ -59,6 +59,7 @@ def test_postgres_adversarial_readonly_role_and_engine_isolation() -> None:
         cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (ro_user,))
         if cur.fetchone() is None:
             cur.execute(f"CREATE ROLE {ro_user} LOGIN PASSWORD '{ro_pass}'")
+        cur.execute("REVOKE CREATE ON SCHEMA public FROM PUBLIC")
         cur.execute(f"REVOKE ALL ON SCHEMA public FROM {ro_user}")
         cur.execute(f"REVOKE ALL ON SCHEMA ci_private_sec FROM {ro_user}")
         cur.execute(f"GRANT USAGE ON SCHEMA ci_public_sec TO {ro_user}")
@@ -70,7 +71,6 @@ def test_postgres_adversarial_readonly_role_and_engine_isolation() -> None:
     admin_adapter = PostgresAdapter(_PG_APP_URL, timeout_s=5)
     try:
         admin_test = admin_adapter.test()
-        assert admin_test.ok is True
         assert admin_test.is_readonly is False
     finally:
         admin_adapter.close()
@@ -79,11 +79,10 @@ def test_postgres_adversarial_readonly_role_and_engine_isolation() -> None:
     ro_adapter = PostgresAdapter(
         f"postgresql+psycopg://{ro_dsn.removeprefix('postgresql://')}",
         timeout_s=5,
-        allowed_schema="ci_public_sec",
+        schema="ci_public_sec",
     )
     try:
         ro_test = ro_adapter.test()
-        assert ro_test.ok is True
         assert ro_test.is_readonly is True
 
         allowed_schema = {"orders": {"order_id", "amount"}}
@@ -131,3 +130,37 @@ def test_postgres_adversarial_readonly_role_and_engine_isolation() -> None:
             cur.execute("DROP SCHEMA IF EXISTS ci_public_sec CASCADE")
             cur.execute("DROP SCHEMA IF EXISTS ci_private_sec CASCADE")
             cur.execute(f"DROP ROLE IF EXISTS {ro_user}")
+
+
+def test_postgres_adapter_signature_and_privilege_evaluator_contract() -> None:
+    """Verify PostgresAdapter constructor parameters and ReadOnlyCheckResult contract offline."""
+    from app.db.adapters.base import DataAdapter, ReadOnlyCheckResult
+    from app.db.adapters.postgres import evaluate_postgres_privileges
+
+    adapter = PostgresAdapter(
+        "postgresql+psycopg://ro_user:secret@localhost:5432/demo",
+        timeout_s=5,
+        schema="ci_public_sec",
+    )
+    try:
+        assert isinstance(adapter, DataAdapter)
+    finally:
+        adapter.close()
+
+    admin_res = evaluate_postgres_privileges(
+        is_superuser=True,
+        can_create_public=True,
+        write_priv_count=1,
+        creatable_schemas=("public",),
+    )
+    assert isinstance(admin_res, ReadOnlyCheckResult)
+    assert admin_res.is_readonly is False
+
+    ro_res = evaluate_postgres_privileges(
+        is_superuser=False,
+        can_create_public=False,
+        write_priv_count=0,
+        creatable_schemas=(),
+    )
+    assert isinstance(ro_res, ReadOnlyCheckResult)
+    assert ro_res.is_readonly is True

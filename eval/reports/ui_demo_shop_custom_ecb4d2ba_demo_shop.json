@@ -1,5 +1,11 @@
 {
   "dataset": "demo_shop",
+  "provenance": {
+    "artifact_type": "historical_reference_only",
+    "is_live_llm_evaluation": false,
+    "is_real_pipeline": false,
+    "warning": "Historical offline UI smoke-test artifact run with predictions=None (0 generated queries). Preserved for historical provenance only; do NOT cite as model accuracy."
+  },
   "summary": {
     "total": 110,
     "execution_accuracy": 0.0,

@@ -38,9 +38,15 @@ export interface AskAnswerData {
   truncated: boolean;
 }
 
+export type ConfidenceMode =
+  | "calibrated_model"
+  | "heuristic_fallback"
+  | "unavailable";
+
 export interface AskConfidence {
   score: number;
   label: ConfidenceLabel;
+  mode?: ConfidenceMode;
 }
 
 export interface ConfidenceFactor {
@@ -297,12 +303,16 @@ export interface EvalRunSummary {
   name: string;
   dataset: EvalDatasetId;
   started_at: string;
-  execution_accuracy: number;
-  confident_wrong_rate: number;
-  ece: number;
-  brier_score: number;
-  abstain_rate: number;
-  median_latency_ms: number;
+  evaluation_mode?: string;
+  is_live_provider?: boolean;
+  provider?: string;
+  model?: string;
+  execution_accuracy: number | null;
+  confident_wrong_rate: number | null;
+  ece: number | null;
+  brier_score: number | null;
+  abstain_rate: number | null;
+  median_latency_ms: number | null;
   ablation: EvalAblationPoint[];
   failures: EvalFailureCase[];
 }

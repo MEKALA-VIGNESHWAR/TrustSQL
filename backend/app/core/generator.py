@@ -90,10 +90,11 @@ def _evaluate_candidate(
     tables: list[TableProfile] | None = None,
     relationships: list[RelationshipProfile] | None = None,
     semantic_layer: SemanticLayerPayload | None = None,
+    enable_semantic_verification: bool = True,
     from_repair: bool = False,
     stage_timings: dict[str, float] | None = None,
 ) -> EvaluatedCandidate:
-    """Validate, semantically verify, and safely execute a single candidate SQL string."""
+    """Validate (mandatory safety boundary), optionally semantically verify, and safely execute SQL."""
     with metrics_registry.measure_stage(
         "sql_validation", stage_timings, {"dialect": dialect, "candidate_index": index}
     ):
@@ -116,18 +117,20 @@ def _evaluate_candidate(
             from_repair=from_repair,
         )
 
-    with metrics_registry.measure_stage(
-        "semantic_verification", stage_timings, {"dialect": dialect, "candidate_index": index}
-    ):
-        sem_ver = verify_sql_semantics(
-            question=question,
-            sql=validated.sql,
-            dialect=dialect,
-            tables=tables,
-            relationships=relationships,
-            semantic_layer=semantic_layer,
-        )
-    effective_approved_metric = uses_approved_metric and sem_ver.verified
+    sem_ver: SemanticVerificationResult | None = None
+    if enable_semantic_verification:
+        with metrics_registry.measure_stage(
+            "semantic_verification", stage_timings, {"dialect": dialect, "candidate_index": index}
+        ):
+            sem_ver = verify_sql_semantics(
+                question=question,
+                sql=validated.sql,
+                dialect=dialect,
+                tables=tables,
+                relationships=relationships,
+                semantic_layer=semantic_layer,
+            )
+    effective_approved_metric = uses_approved_metric and (sem_ver is None or sem_ver.verified)
 
     try:
         with metrics_registry.measure_stage(
@@ -238,6 +241,7 @@ async def generate_and_rank_candidates(
     tables: list[TableProfile] | None = None,
     relationships: list[RelationshipProfile] | None = None,
     semantic_layer: SemanticLayerPayload | None = None,
+    enable_validation_repair: bool = True,
 ) -> GenerationResult:
     """Generate candidate 1 at temp=0 with early-exit, or sample more + 1 repair attempt."""
     gen_res = GenerationResult()
@@ -297,6 +301,7 @@ async def generate_and_rank_candidates(
             tables=tables,
             relationships=relationships,
             semantic_layer=semantic_layer,
+            enable_semantic_verification=enable_validation_repair,
             stage_timings=gen_res.stage_timings_ms,
         )
         gen_res.candidates.append(cand1)
@@ -357,7 +362,7 @@ async def generate_and_rank_candidates(
         return gen_res
 
     # Single structured repair attempt using the first failed candidate's error
-    if gen_res.candidates:
+    if enable_validation_repair and gen_res.candidates:
         first_failed = gen_res.candidates[0]
         sem_fail = (
             first_failed.semantic_verification
@@ -424,6 +429,7 @@ async def generate_and_rank_candidates(
                 tables=tables,
                 relationships=relationships,
                 semantic_layer=semantic_layer,
+                enable_semantic_verification=enable_validation_repair,
                 from_repair=True,
                 stage_timings=gen_res.stage_timings_ms,
             )

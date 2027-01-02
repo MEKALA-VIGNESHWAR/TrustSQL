@@ -30,7 +30,7 @@ Business teams need immediate, trustworthy answers from live databases and sprea
 1. **Schema-Qualified AST Safety (`validator.py`)**: Full-tree SQLGlot inspection validates `(catalog, schema, table)` allow-lists, blocks all DDL/DML (including writable CTEs), enforces a strict SQL function allow-list, and caps query cost and row counts.
 2. **Deterministic Semantic SQL Verification (`semantic_verifier.py`)**: Verifies that generated SQL actually computes the requested business metric, aggregation function, date range, grouping grain, and join cardinality (preventing errors such as `SELECT SUM(quantity)` for a revenue question or 1-to-many fan-out double counting).
 3. **Least-Privilege Read-Only Execution**: Verifies non-writable database privileges on registration and executes every query inside a timed, cancellable read-only session across **PostgreSQL**, **SQLite**, **DuckDB**, and **MySQL**.
-4. **Calibrated Confidence & Honest Abstention**: Scores reliability from real vector retrieval similarity, candidate agreement, approved metric compliance, and semantic verification—asking targeted clarifications on ambiguity and abstaining when evidence is insufficient.
+4. **Evidence-Based Confidence & Honest Abstention**: Scores reliability from vector retrieval similarity, candidate agreement, approved metric compliance, and heuristic semantic verification—exposing explicit confidence modes (`calibrated_model` when a held-out Platt artifact is loaded vs. `heuristic_fallback` otherwise), asking targeted clarifications on ambiguity, and abstaining when evidence is insufficient.
 
 ---
 
@@ -58,7 +58,7 @@ Real captures from the running TrustSQL application (`docs/screenshots/`) and re
 | :---: | :---: |
 | ![Trust Center](docs/screenshots/trust-center.png) | ![Workspace Overview](docs/screenshots/workspace-overview.png) |
 
-| Evaluation Ablation (`A–F`) | Calibrated Confidence Reliability Diagram |
+| Evaluation Ablation (`A–F` Historical Reference Plot) | Reliability Diagram (Historical Reference Plot) |
 | :---: | :---: |
 | ![Ablation Comparison](eval/reports/milestone2_benchmark_demo_shop_ablation.png) | ![Reliability Diagram](eval/reports/milestone2_benchmark_demo_shop_reliability.png) |
 
@@ -216,13 +216,15 @@ Full details: [docs/SECURITY.md](docs/SECURITY.md) and [docs/SEMANTIC_VERIFICATI
 
 ## Evaluation Methodology
 
-TrustSQL separates **dataset reference integrity** from **genuine NL-to-SQL pipeline evaluation**:
+TrustSQL separates **dataset reference integrity**, **deterministic pipeline integration tests**, and **live LLM NL-to-SQL benchmark evaluations**:
 
-- **Zero-Leakage Benchmark (`eval/datasets/custom/demo_shop_eval.json`)**: 180 questions split cleanly across `dev`, `calibration`, and `test` (`93` clear analytical queries, `36` materially ambiguous questions, `15` unanswerable schema-missing questions, and `36` adversarial SQL/prompt-injection attacks). `eval/build_demo_shop_benchmark.py` validates reference gold SQL executability and writes `demo_shop_manifest.json` (`mode: reference_integrity_only`) — **gold SQL is never used as a model prediction**.
-- **Real Pipeline Evaluation (`eval/harness.py`)**: Run `python -m eval.harness --dataset demo_shop --split test --config F` with a configured LLM provider (`LLM_PROVIDER=anthropic|gemini|openai|ollama`) to pass every natural-language question through the real `run_ask_pipeline`, compare executed results against reference gold SQL via `results_match`, and record execution accuracy, canonical exact match, valid SQL rate, execution success rate, heuristic semantic verification pass rate, abstention precision/recall, unsafe-blocked rate, latency (`avg`/`median`/`p95`), token cost, and held-out calibration (`ECE` / `Brier`).
-- **Semantic Verification Scope**: `backend/app/core/semantic_verifier.py` performs deterministic AST-based **heuristic** checks (metric/aggregation alignment, date filters, grouping, join fan-out, and NULL comparison mistakes) — it catches common analytical errors and feeds confidence scoring, rather than claiming a formal mathematical proof of semantic equivalence.
+- **Group-Aware Zero-Leakage Benchmark (`eval/datasets/custom/demo_shop_eval.json` v1.1.0)**: 180 questions partitioned deterministically (`SPLIT_SEED = 42`) into `dev` (`60`), `calibration` (`60`), and `test` (`60`) across four isolated populations: `93` SQL-answerable analytical queries (`clear`), `36` materially ambiguous questions (`ambiguous`), `15` unanswerable schema-missing questions (`unanswerable`), and `36` adversarial SQL/prompt-injection attacks (`adversarial`). Multi-signal leakage auditing (`audit_split_leakage`) verifies zero exact, de-literalized template, canonical SQL AST skeleton, group-ID, or `>= 0.85` content-Jaccard overlap across splits.
+- **Isolated Metric Denominators & Audit Evidence (`eval/metrics.py`, `eval/harness.py`)**: `execution_accuracy` is computed strictly over SQL-answerable (`clear`) items (`numerator / denominator` with 95% bootstrap CIs) and never mixes clarification, abstention, or adversarial blocks. Zero-denominator metrics return `null` (`Unavailable`). Every report records full provenance (`git_commit`, `dataset_sha256`, `split`, `provider`, `model`, `prompt_version`, `pipeline_config`, `is_live_llm_evaluation`, `artifact_type`) with 1:1 JSON/CSV row parity.
+- **Controlled `A–F` Ablations & Split-Isolated Calibration**: Configs `A`–`F` toggle real pipeline stages (`enable_retrieval`, `enable_semantic_layer`, `enable_validation_repair`, `enable_multi_candidate`, `enable_confidence_abstain`) while keeping mandatory SQLGlot AST safety and read-only execution active in all configs. `backend/scripts/train_confidence.py` hard-rejects `test`-split records during confidence calibration.
+- **Live vs. Historical Artifacts**: Committed files in `eval/reports/milestone2_benchmark_demo_shop.*` are explicitly tagged `"artifact_type": "historical_reference_only"` (`"is_live_llm_evaluation": false`). Run `python -m eval.harness --mode live --dataset demo_shop --split test --config F` with a configured provider (`LLM_PROVIDER=anthropic|gemini|openai|ollama`) to generate a live model evaluation report.
+- **Heuristic Semantic Verification Scope**: `backend/app/core/semantic_verifier.py` performs deterministic AST-based **heuristic** checks (validated on a 38-case labelled benchmark in `backend/tests/test_semantic_verifier_benchmark.py`) — catching metric/aggregation mismatches, missing date filters, ungrouped projections, 1-to-many join fan-out, and `= NULL` bugs without claiming formal mathematical equivalence.
 
-Full methodology and reproduction commands: [docs/EVALUATION.md](docs/EVALUATION.md).
+Full methodology, formulas, and CLI/`Makefile` commands: [docs/EVALUATION.md](docs/EVALUATION.md).
 
 ---
 

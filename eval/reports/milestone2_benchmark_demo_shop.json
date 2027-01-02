@@ -1,5 +1,11 @@
 {
   "dataset": "demo_shop",
+  "provenance": {
+    "artifact_type": "historical_reference_only",
+    "is_live_llm_evaluation": false,
+    "is_real_pipeline": false,
+    "warning": "Historical reference-SQL evaluator self-check artifact (0 LLM tokens, gold SQL supplied to offline validator/executor, and non-adversarial denominator mixed clear + ambiguous + unanswerable). Preserved for historical provenance only; do NOT cite as NL-to-SQL model generation accuracy."
+  },
   "summary": {
     "total": 180,
     "execution_accuracy": 0.7292,

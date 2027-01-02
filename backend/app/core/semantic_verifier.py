@@ -52,10 +52,13 @@ _STRICT_RELATIVE_DATE_RE = re.compile(
     r"yesterday|today|"
     r"last\s+\d+\s+(?:days?|weeks?|months?|years?)|"
     r"past\s+\d+\s+(?:days?|weeks?|months?|years?)|"
+    r"in\s+q[1-4](?:\s+(?:19|20)\d{2})?|"
+    r"in\s+(?:january|february|march|april|may|june|july|august|september|october|november|december)(?:\s+(?:19|20)\d{2})?|"
     r"between\s+\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?\s+and\s+\d{4}[-/]\d{1,2}(?:[-/]\d{1,2})?"
     r")\b",
     re.IGNORECASE,
 )
+_BARE_YEAR_RE = re.compile(r"\bin\s+((?:19|20)\d{2})\b", re.IGNORECASE)
 _GROUP_BY_PHRASE_RE = re.compile(
     r"\b(?:by|per|for\s+each|broken\s+down\s+by|grouped\s+by)\s+([a-zA-Z_][a-zA-Z0-9_ ]{1,30})",
     re.IGNORECASE,
@@ -400,7 +403,18 @@ def verify_sql_semantics(
                 )
 
     # 3. Aggregation function alignment
-    if asks_count_only and agg_funcs and "COUNT" not in agg_funcs and ("SUM" in agg_funcs or "AVG" in agg_funcs):
+    has_conditional_sum = any(
+        next(s.find_all(exp.Case), None) is not None
+        for s in tree.find_all(exp.Sum)
+        if not _is_inside_window(s)
+    )
+    if (
+        asks_count_only
+        and agg_funcs
+        and "COUNT" not in agg_funcs
+        and not has_conditional_sum
+        and ("SUM" in agg_funcs or "AVG" in agg_funcs)
+    ):
         metric_alignment = min(metric_alignment, 0.2)
         issues.append(
             SemanticIssue(
@@ -432,7 +446,8 @@ def verify_sql_semantics(
 
     # 4. Date range filter check (only when schema actually contains date/time columns)
     date_match = _STRICT_RELATIVE_DATE_RE.search(q_lower)
-    if date_match and schema_date_cols:
+    year_match = _BARE_YEAR_RE.search(q_lower) if not date_match else None
+    if (date_match or year_match) and schema_date_cols:
         predicate_cols: set[str] = set()
         for where_node in tree.find_all(exp.Where):
             for col in where_node.find_all(exp.Column):
@@ -440,7 +455,10 @@ def verify_sql_semantics(
         for hav_node in tree.find_all(exp.Having):
             for col in hav_node.find_all(exp.Column):
                 predicate_cols.add((col.name or "").strip().lower())
-        if not (predicate_cols & schema_date_cols) and not any(_col_is_date(c) for c in predicate_cols):
+        has_date_pred = bool(predicate_cols & schema_date_cols) or any(
+            _col_is_date(c) for c in predicate_cols
+        )
+        if not has_date_pred and date_match is not None:
             filter_alignment = 0.2
             issues.append(
                 SemanticIssue(
@@ -455,6 +473,19 @@ def verify_sql_semantics(
             )
             repair_hints.append(
                 f"Add a WHERE filter for '{date_match.group(0)}' on date column ({', '.join(sorted(schema_date_cols))})."
+            )
+        elif not has_date_pred and year_match is not None:
+            filter_alignment = min(filter_alignment, 0.85)
+            issues.append(
+                SemanticIssue(
+                    code="UNVERIFIED_YEAR_SCOPE",
+                    severity="warning",
+                    message=(
+                        f"Question mentions year '{year_match.group(1)}' without an explicit WHERE date filter "
+                        "(acceptable only if the table already represents that single year)."
+                    ),
+                    evidence=f"Available date columns: {sorted(schema_date_cols)}.",
+                )
             )
 
     # 5. Grouping dimensions & SQL SELECT/GROUP BY grain check
@@ -628,10 +659,14 @@ def verify_sql_semantics(
                         fanout_parents.add(r_tbl)
 
         if fanout_parents:
-            for fan_agg in sel_node.find_all(exp.Sum, exp.Avg):
+            for fan_agg in sel_node.find_all(exp.Sum, exp.Avg, exp.Count):
                 if _is_inside_window(fan_agg):
                     continue
+                if next(fan_agg.find_all(exp.Distinct), None) is not None:
+                    continue
                 for col in fan_agg.find_all(exp.Column):
+                    if isinstance(col.this, exp.Star):
+                        continue
                     c_qual = (col.table or "").strip().lower()
                     c_name = (col.name or "").strip().lower()
                     c_tbl = scope_alias_to_tbl.get(c_qual, "")
@@ -657,7 +692,7 @@ def verify_sql_semantics(
                             )
                         )
                         repair_hints.append(
-                            f"Aggregate `{c_tbl}` or the child detail table in a separate CTE before joining so `{c_tbl}.{c_name}` is not double-counted."
+                            f"Use COUNT(DISTINCT {c_tbl}.{c_name}) or pre-aggregate `{c_tbl}` / child rows in a CTE before joining."
                         )
 
     # 8. Null handling (`= NULL` / `!= NULL`) & division-by-zero checks

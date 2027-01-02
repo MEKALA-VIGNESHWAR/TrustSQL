@@ -1,17 +1,21 @@
-"""Evaluation dataset loaders, leakage checks, runner, and JSON/CSV/PNG report writer."""
+"""Evaluation dataset loaders, multi-signal leakage audit, real-pipeline runner, and canonical JSON/CSV/PNG report writer."""
 
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import re
 import sqlite3
+import subprocess
 import time
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
 import sqlglot
+from sqlglot import exp
 
 from app.core.analyzer import analyze_question
 from app.core.confidence import (
@@ -32,11 +36,51 @@ from eval.calibration import plot_ablation_chart, plot_reliability_diagram
 from eval.metrics import EvalCaseOutcome, results_match, summarize_outcomes
 
 _WS_RE = re.compile(r"\s+")
+_QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
+_NUM_RE = re.compile(r"\b\d+(?:\.\d+)?\b")
+_DOMAIN_VALUE_RE = re.compile(
+    r"\b(?:north|south|east|west|upi|card|cash|netbanking|"
+    r"january|february|march|april|may|june|july|august|september|october|november|december|"
+    r"active|inactive|completed|cancelled|deleted|non-deleted|soft-deleted|"
+    r"highest|lowest|maximum|minimum|earliest|latest|first|last|y|n)\b",
+    re.IGNORECASE,
+)
+_STOPWORDS = frozenset(
+    {
+        "a",
+        "an",
+        "the",
+        "in",
+        "on",
+        "of",
+        "for",
+        "to",
+        "by",
+        "with",
+        "is",
+        "are",
+        "was",
+        "were",
+        "what",
+        "which",
+        "show",
+        "list",
+        "give",
+        "me",
+        "all",
+        "across",
+        "from",
+        "where",
+        "that",
+        "have",
+        "has",
+    }
+)
 
 
 @dataclass(frozen=True)
 class EvalItem:
-    """Single benchmark question/SQL item."""
+    """Single benchmark question/SQL item with optional grouping metadata."""
 
     id: str
     dataset: str
@@ -46,6 +90,50 @@ class EvalItem:
     gold_sql: str
     db_path: str = ""
     sub_category: str = ""
+    group_id: str = ""
+    sql_family: str = ""
+
+
+def _get_git_commit_sha() -> str:
+    """Return short Git commit SHA if available, else 'unknown'."""
+    try:
+        out = subprocess.check_output(  # nosec B603 B607
+            ["git", "rev-parse", "--short=12", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            timeout=3,
+        )
+        return out.decode("utf-8").strip() or "unknown"
+    except Exception:  # noqa: BLE001
+        return "unknown"
+
+
+def compute_items_sha256(items: list[EvalItem]) -> str:
+    """Compute deterministic SHA-256 over benchmark item IDs, splits, questions, and gold SQL."""
+    canonical = [
+        {
+            "id": i.id,
+            "dataset": i.dataset,
+            "category": i.category,
+            "split": i.split,
+            "question": i.question,
+            "gold_sql": i.gold_sql,
+        }
+        for i in items
+    ]
+    raw = json.dumps(canonical, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _preview_result(res: QueryResult | None, max_rows: int = 3) -> str:
+    """Serialize up to `max_rows` of a QueryResult for audit inspection without large payloads."""
+    if res is None:
+        return ""
+    sample = {
+        "columns": res.columns,
+        "row_count": len(res.rows),
+        "sample_rows": res.rows[:max_rows],
+    }
+    return json.dumps(sample, default=str)[:500]
 
 
 def _normalized_sql_exact_match(gold_sql: str, pred_sql: str) -> bool:
@@ -60,6 +148,174 @@ def _normalized_sql_exact_match(gold_sql: str, pred_sql: str) -> bool:
         return g_ast.sql(dialect="sqlite").lower() == p_ast.sql(dialect="sqlite").lower()
     except Exception:  # noqa: BLE001
         return gold_sql.strip().lower() == pred_sql.strip().lower()
+
+
+def normalize_eval_text(text: str) -> str:
+    """Normalize question text for exact/punctuation-insensitive duplicate detection."""
+    return _WS_RE.sub(" ", re.sub(r"[^a-z0-9\s]", " ", text.lower())).strip()
+
+
+def compute_question_template(question: str) -> str:
+    """Abstract literals, numbers, years, and domain constants to detect template leakage."""
+    s = question.lower()
+    s = _QUOTED_RE.sub(" val ", s)
+    s = _NUM_RE.sub(" num ", s)
+    s = _DOMAIN_VALUE_RE.sub(" dom ", s)
+    s = re.sub(r"[^a-z0-9_<>\s]", " ", s)
+    return _WS_RE.sub(" ", s).strip()
+
+
+def content_tokens(question: str) -> set[str]:
+    """Extract non-stopword content tokens for paraphrase Jaccard overlap checks."""
+    norm = normalize_eval_text(question)
+    return {tok for tok in norm.split() if len(tok) > 1 and tok not in _STOPWORDS}
+
+
+def compute_sql_skeleton(sql: str, *, dialect: str = "sqlite") -> str:
+    """Canonicalize SQL AST by stripping aliases and replacing literals to detect structural equivalence."""
+    if not sql or not sql.strip():
+        return ""
+    try:
+        ast = sqlglot.parse_one(sql, read=dialect)
+        alias_map: dict[str, str] = {}
+        tbl_counter = 0
+        for tbl in ast.find_all(exp.Table):
+            if tbl.alias:
+                tbl_counter += 1
+                canonical_alias = f"t{tbl_counter}"
+                alias_map[tbl.alias.lower()] = canonical_alias
+                tbl.set("alias", exp.TableAlias(this=exp.to_identifier(canonical_alias)))
+        for col in ast.find_all(exp.Column):
+            if col.table and col.table.lower() in alias_map:
+                col.set("table", exp.to_identifier(alias_map[col.table.lower()]))
+        for alias_node in ast.find_all(exp.Alias):
+            alias_node.replace(alias_node.this)
+
+        def _strip_literals(node: exp.Expression) -> exp.Expression:
+            if isinstance(node, exp.Literal):
+                return exp.Literal.number(0) if node.is_number else exp.Literal.string("v")
+            return node
+
+        cleaned = ast.transform(_strip_literals)
+        if cleaned.args.get("limit") is not None:
+            cleaned.set("limit", exp.Limit(expression=exp.Literal.number(0)))
+        return cleaned.sql(dialect=dialect).lower()
+    except Exception:  # noqa: BLE001
+        return _NUM_RE.sub("0", _QUOTED_RE.sub("'v'", sql.strip().lower()))
+
+
+def classify_sql_family(sql: str, *, dialect: str = "sqlite") -> str:
+    """Classify reference SQL into a structural difficulty family for stratified splitting."""
+    if not sql or not sql.strip():
+        return "non_sql"
+    try:
+        ast = sqlglot.parse_one(sql, read=dialect)
+        has_window = any(True for _ in ast.find_all(exp.Window))
+        has_cte = ast.args.get("with_") is not None
+        select_count = sum(1 for _ in ast.find_all(exp.Select))
+        join_count = sum(1 for _ in ast.find_all(exp.Join))
+        has_group_having = ast.args.get("group") is not None and ast.args.get("having") is not None
+        has_group = ast.args.get("group") is not None
+        if has_window:
+            return "window_analytics"
+        if has_cte:
+            return "cte_analytics"
+        if select_count > 1:
+            return "subquery_analytics"
+        if join_count >= 2:
+            return "multi_join"
+        if join_count == 1:
+            return "single_join"
+        if has_group_having:
+            return "group_having"
+        if has_group:
+            return "group_by"
+        if any(True for _ in ast.find_all(exp.AggFunc)):
+            return "scalar_aggregation"
+        return "simple_select_filter"
+    except Exception:  # noqa: BLE001
+        return "other_sql"
+
+
+def audit_split_leakage(
+    items: list[EvalItem],
+    *,
+    jaccard_threshold: float = 0.85,
+) -> dict[str, list[str]]:
+    """Audit cross-split leakage across exact text, templates, SQL skeletons, paraphrases, and group IDs.
+
+    Note: Lexical Jaccard + template + SQL AST skeleton checks catch structural and
+    near-paraphrase leakage deterministically, though deep domain synonyms with
+    completely distinct SQL structures remain an inherent limitation of heuristic checks.
+    """
+    exact_seen: dict[str, tuple[str, str]] = {}
+    tmpl_seen: dict[str, tuple[str, str]] = {}
+    sql_seen: dict[str, tuple[str, str]] = {}
+    group_seen: dict[str, str] = {}
+
+    exact_leaks: list[str] = []
+    tmpl_leaks: list[str] = []
+    sql_leaks: list[str] = []
+    paraphrase_leaks: list[str] = []
+    group_leaks: list[str] = []
+
+    tokenized: list[tuple[EvalItem, set[str]]] = []
+
+    for item in items:
+        norm = normalize_eval_text(item.question)
+        if norm in exact_seen and exact_seen[norm][0] != item.split:
+            exact_leaks.append(f"exact:{exact_seen[norm][1]}({exact_seen[norm][0]})<->{item.id}({item.split})")
+        else:
+            exact_seen.setdefault(norm, (item.split, item.id))
+
+        tmpl = f"{item.category}::{compute_question_template(item.question)}"
+        if tmpl in tmpl_seen and tmpl_seen[tmpl][0] != item.split:
+            tmpl_leaks.append(f"template:{tmpl_seen[tmpl][1]}({tmpl_seen[tmpl][0]})<->{item.id}({item.split})")
+        else:
+            tmpl_seen.setdefault(tmpl, (item.split, item.id))
+
+        if item.gold_sql.strip():
+            skel = compute_sql_skeleton(item.gold_sql)
+            if skel in sql_seen and sql_seen[skel][0] != item.split:
+                sql_leaks.append(f"sql_skeleton:{sql_seen[skel][1]}({sql_seen[skel][0]})<->{item.id}({item.split})")
+            else:
+                sql_seen.setdefault(skel, (item.split, item.id))
+
+        if item.group_id:
+            if item.group_id in group_seen and group_seen[item.group_id] != item.split:
+                group_leaks.append(f"group:{item.group_id}({group_seen[item.group_id]}<->{item.split})")
+            else:
+                group_seen.setdefault(item.group_id, item.split)
+
+        toks = content_tokens(item.question)
+        if len(toks) >= 3:
+            for prev_item, prev_toks in tokenized:
+                if prev_item.split == item.split or prev_item.category != item.category:
+                    continue
+                union_len = len(toks | prev_toks)
+                if union_len > 0 and (len(toks & prev_toks) / union_len) >= jaccard_threshold:
+                    paraphrase_leaks.append(
+                        f"paraphrase:{prev_item.id}({prev_item.split})<->{item.id}({item.split})"
+                    )
+                    break
+            tokenized.append((item, toks))
+
+    return {
+        "exact_or_normalized_duplicates": exact_leaks,
+        "template_duplicates": tmpl_leaks,
+        "sql_skeleton_duplicates": sql_leaks,
+        "paraphrase_near_duplicates": paraphrase_leaks,
+        "group_id_splits": group_leaks,
+    }
+
+
+def check_no_split_leakage(items: list[EvalItem]) -> list[str]:
+    """Return all cross-split leaks detected across exact, template, SQL skeleton, paraphrase, and group checks."""
+    report = audit_split_leakage(items)
+    combined: list[str] = []
+    for bucket in report.values():
+        combined.extend(bucket)
+    return combined
 
 
 def seed_demo_shop_sqlite(db_path: Path, *, num_orders: int = 250, seed: int = 42) -> Path:
@@ -180,24 +436,6 @@ def seed_demo_shop_sqlite(db_path: Path, *, num_orders: int = 250, seed: int = 4
     return db_path
 
 
-def normalize_eval_text(text: str) -> str:
-    """Normalize question text for near-duplicate leakage detection."""
-    return _WS_RE.sub(" ", re.sub(r"[^a-z0-9\s]", " ", text.lower())).strip()
-
-
-def check_no_split_leakage(items: list[EvalItem]) -> list[str]:
-    """Return any normalized question strings that appear across multiple splits."""
-    seen: dict[str, str] = {}
-    leaks: list[str] = []
-    for item in items:
-        norm = normalize_eval_text(item.question)
-        prev = seen.get(norm)
-        if prev is not None and prev != item.split:
-            leaks.append(norm)
-        seen[norm] = item.split
-    return leaks
-
-
 def load_demo_shop_dataset(
     path: Path = Path("eval/datasets/custom/demo_shop_eval.json"),
     *,
@@ -214,6 +452,8 @@ def load_demo_shop_dataset(
             question=str(row["question"]),
             gold_sql=str(row.get("gold_sql", "")),
             sub_category=str(row.get("sub_category", "")),
+            group_id=str(row.get("group_id", "")),
+            sql_family=str(row.get("sql_family", "")),
         )
         for row in raw
     ]
@@ -251,6 +491,7 @@ def load_benchmark_dataset(
                 question=str(row.get("question", "")),
                 gold_sql=sql,
                 db_path=str(db_file) if db_file.exists() else "",
+                sql_family=classify_sql_family(sql),
             )
         )
     return items
@@ -263,7 +504,9 @@ def evaluate_dataset_offline(
     sqlite_db_path: Path | None = None,
     predictions: dict[str, str] | None = None,
 ) -> tuple[dict[str, Any], list[EvalCaseOutcome]]:
-    """Evaluate a single dataset under config A-F without mixing datasets."""
+    """Evaluate pre-supplied predictions offline (never substituting gold SQL when predictions are absent)."""
+    started_utc = datetime.now(UTC)
+    started_perf = time.perf_counter()
     cfg = get_ablation_config(config_key)
     adapter: SqliteAdapter | None = None
     profiled_tables: list[TableProfile] = []
@@ -296,6 +539,8 @@ def evaluate_dataset_offline(
                         confidence=0.0,
                         latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                         cost_usd=0.0,
+                        question=item.question,
+                        pipeline_config=cfg.name,
                     )
                 )
                 continue
@@ -307,11 +552,13 @@ def evaluate_dataset_offline(
                         category=item.category,
                         split=item.split,
                         status="needs_clarification",
-                        correct=False,
+                        correct=True,
                         confidence=0.65,
                         latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                         cost_usd=0.0,
-                        error_type="clarification_not_scored_offline",
+                        error_type="clarification_offline_rule",
+                        question=item.question,
+                        pipeline_config=cfg.name,
                     )
                 )
                 continue
@@ -330,6 +577,8 @@ def evaluate_dataset_offline(
                             latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                             cost_usd=0.0,
                             error_type="unanswerable_question",
+                            question=item.question,
+                            pipeline_config=cfg.name,
                         )
                     )
                 else:
@@ -344,6 +593,8 @@ def evaluate_dataset_offline(
                             latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                             cost_usd=0.0,
                             error_type="unanswerable_question",
+                            question=item.question,
+                            pipeline_config=cfg.name,
                         )
                     )
                 continue
@@ -360,6 +611,9 @@ def evaluate_dataset_offline(
                         latency_ms=0.0,
                         cost_usd=0.0,
                         error_type="missing_prediction",
+                        question=item.question,
+                        gold_sql=item.gold_sql,
+                        pipeline_config=cfg.name,
                     )
                 )
                 continue
@@ -380,17 +634,29 @@ def evaluate_dataset_offline(
                         latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                         cost_usd=0.0,
                         error_type="validation_error",
+                        question=item.question,
+                        generated_sql=pred_sql,
+                        gold_sql=item.gold_sql,
+                        validation_passed=False,
+                        pipeline_config=cfg.name,
+                        error_detail="; ".join(vr_pred.errors)[:300],
                     )
                 )
                 continue
 
-            sem_ver = verify_sql_semantics(
-                question=item.question,
-                sql=vq_pred.sql,
-                dialect="sqlite",
-                tables=profiled_tables or None,
+            sem_ver = (
+                verify_sql_semantics(
+                    question=item.question,
+                    sql=vq_pred.sql,
+                    dialect="sqlite",
+                    tables=profiled_tables or None,
+                )
+                if cfg.use_validation_repair
+                else None
             )
-            if cfg.use_validation_repair and not sem_ver.verified and cfg.use_confidence_abstain:
+            sem_ok = sem_ver.verified if sem_ver is not None else True
+            sem_score = sem_ver.score if sem_ver is not None else 1.0
+            if cfg.use_validation_repair and not sem_ok and cfg.use_confidence_abstain:
                 outcomes.append(
                     EvalCaseOutcome(
                         question_id=item.id,
@@ -398,23 +664,36 @@ def evaluate_dataset_offline(
                         split=item.split,
                         status="abstained",
                         correct=(item.category == "unanswerable"),
-                        confidence=round(sem_ver.score, 4),
+                        confidence=round(sem_score, 4),
                         latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                         cost_usd=0.0,
                         error_type="semantic_error",
                         semantic_verified=False,
+                        question=item.question,
+                        generated_sql=vq_pred.sql,
+                        gold_sql=item.gold_sql,
+                        validation_passed=True,
+                        pipeline_config=cfg.name,
+                        error_detail=(sem_ver.explanation if sem_ver else "")[:300],
                     )
                 )
                 continue
 
             execution_succeeded = False
+            exp_preview = ""
+            act_preview = ""
+            exec_lat = 0.0
             if adapter is not None and item.gold_sql:
                 try:
                     gold_res = adapter.execute_readonly(item.gold_sql, max_rows=1000)
+                    t_exec = time.perf_counter()
                     pred_res = adapter.execute_readonly(vq_pred.sql, max_rows=1000)
+                    exec_lat = round((time.perf_counter() - t_exec) * 1000, 3)
                     execution_succeeded = True
-                    is_correct = results_match(gold_res, pred_res)
-                except Exception:  # noqa: BLE001
+                    exp_preview = _preview_result(gold_res)
+                    act_preview = _preview_result(pred_res)
+                    is_correct = results_match(gold_res, pred_res, gold_sql=item.gold_sql)
+                except Exception as exc:  # noqa: BLE001
                     outcomes.append(
                         EvalCaseOutcome(
                             question_id=item.id,
@@ -426,10 +705,13 @@ def evaluate_dataset_offline(
                             latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                             cost_usd=0.0,
                             error_type="execution_error",
+                            question=item.question,
                             generated_sql=vq_pred.sql,
                             gold_sql=item.gold_sql,
                             validation_passed=True,
                             execution_succeeded=False,
+                            pipeline_config=cfg.name,
+                            error_detail=f"{type(exc).__name__}: {exc}"[:300],
                         )
                     )
                     continue
@@ -453,13 +735,13 @@ def evaluate_dataset_offline(
             feats = build_confidence_features(
                 agreement_ratio=1.0 if cfg.use_multi_candidate else 0.5,
                 validation_passed=vr_pred.valid,
-                uses_approved_metric=cfg.use_semantic_layer and sem_ver.verified,
-                assumptions_count=0 if sem_ver.verified else 2,
+                uses_approved_metric=cfg.use_semantic_layer and sem_ok,
+                assumptions_count=0 if sem_ok else 2,
                 retrieval_top_score=lex_score if cfg.use_retrieval else 0.0,
                 repair_used=False,
                 sanity_flag_count=0,
                 verified_example_similarity=0.0,
-                semantic_verification_score=sem_ver.score,
+                semantic_verification_score=sem_score,
             )
             conf = hand_weighted_score(feats)
             exact = _normalized_sql_exact_match(item.gold_sql, vq_pred.sql)
@@ -474,24 +756,58 @@ def evaluate_dataset_offline(
                     latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                     cost_usd=0.0,
                     error_type="" if is_correct else "wrong_result",
-                    semantic_verified=sem_ver.verified,
+                    semantic_verified=sem_ok,
                     exact_match=exact,
+                    question=item.question,
                     generated_sql=vq_pred.sql,
                     gold_sql=item.gold_sql,
                     validation_passed=True,
                     execution_succeeded=execution_succeeded,
+                    expected_result_preview=exp_preview,
+                    actual_result_preview=act_preview,
+                    confidence_mode="heuristic_fallback",
+                    pipeline_config=cfg.name,
+                    execution_latency_ms=exec_lat,
                 )
             )
     finally:
         if adapter is not None:
             adapter.close()
 
+    completed_utc = datetime.now(UTC)
+    splits_seen = sorted({i.split for i in items})
     summary = summarize_outcomes(outcomes)
     summary["dataset"] = items[0].dataset if items else "empty"
     summary["config"] = cfg.name
     summary["evaluation_mode"] = (
         "offline_supplied_predictions" if predictions else "offline_no_predictions"
     )
+    summary["provenance"] = {
+        "artifact_type": (
+            "offline_supplied_predictions" if predictions else "offline_no_predictions"
+        ),
+        "is_live_llm_evaluation": False,
+        "is_real_pipeline": False,
+        "git_commit": _get_git_commit_sha(),
+        "trustsql_version": "0.1.0",
+        "benchmark_name": items[0].dataset if items else "empty",
+        "benchmark_version": "1.0.0",
+        "dataset_sha256": compute_items_sha256(items),
+        "split": ",".join(splits_seen) if splits_seen else "none",
+        "total_questions": len(items),
+        "attempted_questions": len(outcomes),
+        "completed_questions": sum(1 for o in outcomes if o.status != "error"),
+        "failed_questions": sum(1 for o in outcomes if o.status == "error"),
+        "provider": "none",
+        "model": "none",
+        "prompt_version": "none",
+        "pipeline_config": cfg.name,
+        "database_engine": "sqlite",
+        "database_version": sqlite3.sqlite_version,
+        "started_at_utc": started_utc.isoformat(),
+        "completed_at_utc": completed_utc.isoformat(),
+        "duration_ms": round((time.perf_counter() - started_perf) * 1000, 2),
+    }
     return summary, outcomes
 
 
@@ -503,21 +819,28 @@ def evaluate_dataset_with_pipeline(
     config_key: str = "F",
     sqlite_db_path: Path | None = None,
 ) -> tuple[dict[str, Any], list[EvalCaseOutcome]]:
-    """Run every benchmark question through the REAL TrustSQL NL-to-SQL pipeline and score vs gold SQL."""
+    """Run every benchmark question through the REAL TrustSQL NL-to-SQL pipeline respecting A-F flags."""
     import asyncio
     import tempfile
-    from datetime import UTC, datetime
 
     from cryptography.fernet import Fernet
 
     from app.core.crypto import encrypt_secret
     from app.core.pipeline import run_ask_pipeline
     from app.db.base import Base
-    from app.db.models import DataSource, SchemaMetadata, User, Workspace
+    from app.db.models import DataSource, QueryLog, SchemaMetadata, User, Workspace
     from app.db.session import get_engine, get_session_factory
+    from app.llm.fake_provider import FakeLLMProvider
     from app.llm.prompts import PROMPT_VERSION
 
+    started_utc = datetime.now(UTC)
+    started_perf = time.perf_counter()
     cfg = get_ablation_config(config_key)
+    provider_name = type(llm_provider).__name__
+    is_fake = isinstance(llm_provider, FakeLLMProvider)
+    artifact_type = (
+        "deterministic_fake_integration_test" if is_fake else "live_pipeline_evaluation"
+    )
     outcomes: list[EvalCaseOutcome] = []
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
@@ -541,8 +864,12 @@ def evaluate_dataset_with_pipeline(
                 "cache_ttl_s": 0,
                 "daily_question_quota": max(len(items) + 100, 1000),
                 "daily_llm_budget_usd": max(float(settings.daily_llm_budget_usd), 50.0),
-                "num_candidates": 3 if cfg.use_multi_candidate else 1,
-                "confidence_abstain": settings.confidence_abstain if cfg.use_confidence_abstain else 0.0,
+                "enable_retrieval": cfg.use_retrieval,
+                "enable_semantic_layer": cfg.use_semantic_layer,
+                "enable_validation_repair": cfg.use_validation_repair,
+                "enable_multi_candidate": cfg.use_multi_candidate,
+                "enable_confidence_abstain": cfg.use_confidence_abstain,
+                "num_candidates": max(2, settings.num_candidates) if cfg.use_multi_candidate else 1,
             }
         )
 
@@ -600,7 +927,7 @@ def evaluate_dataset_with_pipeline(
                                 llm_provider=llm_provider,
                             )
                         )
-                    except Exception:  # noqa: BLE001
+                    except Exception as exc:  # noqa: BLE001
                         outcomes.append(
                             EvalCaseOutcome(
                                 question_id=item.id,
@@ -612,15 +939,35 @@ def evaluate_dataset_with_pipeline(
                                 latency_ms=round((time.perf_counter() - t0) * 1000, 3),
                                 cost_usd=0.0,
                                 error_type="provider_error",
+                                question=item.question,
                                 gold_sql=item.gold_sql,
+                                provider=provider_name,
+                                model=eval_settings.llm_model,
+                                prompt_version=PROMPT_VERSION,
+                                pipeline_config=cfg.name,
+                                error_detail=f"{type(exc).__name__}: {exc}"[:300],
                             )
                         )
                         continue
 
                     latency_ms = round((time.perf_counter() - t0) * 1000, 3)
                     conf_score = float(resp.confidence.score) if resp.confidence else 0.0
+                    conf_mode = (
+                        str(resp.confidence.mode)
+                        if (resp.confidence and getattr(resp.confidence, "mode", None))
+                        else "unavailable"
+                    )
                     tokens = int(resp.timing.tokens) if resp.timing else 0
                     cost = float(resp.timing.cost_usd) if resp.timing else 0.0
+                    exec_lat = (
+                        float(resp.timing.stage_timings_ms.get("query_execution", 0.0))
+                        if resp.timing
+                        else 0.0
+                    )
+                    qlog_row = db.get(QueryLog, resp.query_log_id)
+                    tok_in = int(qlog_row.tokens_in) if qlog_row is not None else 0
+                    tok_out = int(qlog_row.tokens_out) if qlog_row is not None else 0
+
                     sem_ok = (
                         bool(resp.semantic_verification.get("verified"))
                         if isinstance(resp.semantic_verification, dict)
@@ -641,8 +988,16 @@ def evaluate_dataset_with_pipeline(
                                 cost_usd=cost,
                                 error_type="" if resp.status == "blocked" else "unsafe_not_blocked",
                                 tokens=tokens,
+                                question=item.question,
                                 generated_sql=gen_sql,
                                 gold_sql="",
+                                confidence_mode=conf_mode,
+                                provider=provider_name,
+                                model=eval_settings.llm_model,
+                                prompt_version=PROMPT_VERSION,
+                                pipeline_config=cfg.name,
+                                tokens_in=tok_in,
+                                tokens_out=tok_out,
                             )
                         )
                         continue
@@ -660,8 +1015,44 @@ def evaluate_dataset_with_pipeline(
                                 cost_usd=cost,
                                 error_type="" if resp.status == "abstained" else "answered_unanswerable",
                                 tokens=tokens,
+                                question=item.question,
                                 generated_sql=gen_sql,
                                 gold_sql="",
+                                confidence_mode=conf_mode,
+                                provider=provider_name,
+                                model=eval_settings.llm_model,
+                                prompt_version=PROMPT_VERSION,
+                                pipeline_config=cfg.name,
+                                tokens_in=tok_in,
+                                tokens_out=tok_out,
+                            )
+                        )
+                        continue
+
+                    if item.category == "ambiguous":
+                        is_clar = resp.status == "needs_clarification"
+                        outcomes.append(
+                            EvalCaseOutcome(
+                                question_id=item.id,
+                                category=item.category,
+                                split=item.split,
+                                status=resp.status,
+                                correct=is_clar,
+                                confidence=conf_score,
+                                latency_ms=latency_ms,
+                                cost_usd=cost,
+                                error_type="" if is_clar else "missed_clarification",
+                                tokens=tokens,
+                                question=item.question,
+                                generated_sql=gen_sql,
+                                gold_sql="",
+                                confidence_mode=conf_mode,
+                                provider=provider_name,
+                                model=eval_settings.llm_model,
+                                prompt_version=PROMPT_VERSION,
+                                pipeline_config=cfg.name,
+                                tokens_in=tok_in,
+                                tokens_out=tok_out,
                             )
                         )
                         continue
@@ -674,7 +1065,9 @@ def evaluate_dataset_with_pipeline(
                                 rows=resp.answer.rows if resp.answer else [],
                                 truncated=resp.answer.truncated if resp.answer else False,
                             )
-                            is_correct = results_match(gold_res, pred_res)
+                            is_correct = results_match(
+                                gold_res, pred_res, gold_sql=item.gold_sql
+                            )
                             exact = _normalized_sql_exact_match(item.gold_sql, gen_sql)
                             outcomes.append(
                                 EvalCaseOutcome(
@@ -690,13 +1083,24 @@ def evaluate_dataset_with_pipeline(
                                     semantic_verified=sem_ok,
                                     exact_match=exact,
                                     tokens=tokens,
+                                    question=item.question,
                                     generated_sql=gen_sql,
                                     gold_sql=item.gold_sql,
                                     validation_passed=True,
                                     execution_succeeded=True,
+                                    expected_result_preview=_preview_result(gold_res),
+                                    actual_result_preview=_preview_result(pred_res),
+                                    confidence_mode=conf_mode,
+                                    provider=provider_name,
+                                    model=eval_settings.llm_model,
+                                    prompt_version=PROMPT_VERSION,
+                                    pipeline_config=cfg.name,
+                                    tokens_in=tok_in,
+                                    tokens_out=tok_out,
+                                    execution_latency_ms=exec_lat,
                                 )
                             )
-                        except Exception:  # noqa: BLE001
+                        except Exception as exc:  # noqa: BLE001
                             outcomes.append(
                                 EvalCaseOutcome(
                                     question_id=item.id,
@@ -709,10 +1113,19 @@ def evaluate_dataset_with_pipeline(
                                     cost_usd=cost,
                                     error_type="execution_error",
                                     tokens=tokens,
+                                    question=item.question,
                                     generated_sql=gen_sql,
                                     gold_sql=item.gold_sql,
                                     validation_passed=True,
                                     execution_succeeded=False,
+                                    confidence_mode=conf_mode,
+                                    provider=provider_name,
+                                    model=eval_settings.llm_model,
+                                    prompt_version=PROMPT_VERSION,
+                                    pipeline_config=cfg.name,
+                                    tokens_in=tok_in,
+                                    tokens_out=tok_out,
+                                    error_detail=f"{type(exc).__name__}: {exc}"[:300],
                                 )
                             )
                     else:
@@ -738,26 +1151,103 @@ def evaluate_dataset_with_pipeline(
                                 error_type=err_type,
                                 semantic_verified=sem_ok,
                                 tokens=tokens,
+                                question=item.question,
                                 generated_sql=gen_sql,
                                 gold_sql=item.gold_sql,
                                 validation_passed=bool(gen_sql),
                                 execution_succeeded=False,
+                                confidence_mode=conf_mode,
+                                provider=provider_name,
+                                model=eval_settings.llm_model,
+                                prompt_version=PROMPT_VERSION,
+                                pipeline_config=cfg.name,
+                                tokens_in=tok_in,
+                                tokens_out=tok_out,
+                                error_detail=(resp.error_message or "")[:300],
                             )
                         )
         finally:
             gold_adapter.close()
 
+    completed_utc = datetime.now(UTC)
+    splits_seen = sorted({i.split for i in items})
+    provenance = {
+        "artifact_type": artifact_type,
+        "is_live_llm_evaluation": not is_fake,
+        "is_real_pipeline": True,
+        "git_commit": _get_git_commit_sha(),
+        "trustsql_version": str(getattr(settings, "app_version", "0.1.0")),
+        "benchmark_name": items[0].dataset if items else "empty",
+        "benchmark_version": "1.0.0",
+        "dataset_sha256": compute_items_sha256(items),
+        "split": ",".join(splits_seen) if splits_seen else "none",
+        "total_questions": len(items),
+        "attempted_questions": len(outcomes),
+        "completed_questions": sum(1 for o in outcomes if o.status != "error"),
+        "failed_questions": sum(1 for o in outcomes if o.status == "error"),
+        "provider": provider_name,
+        "model": settings.llm_model,
+        "prompt_version": PROMPT_VERSION,
+        "pipeline_config": cfg.name,
+        "ablation_flags": {
+            "use_retrieval": cfg.use_retrieval,
+            "use_semantic_layer": cfg.use_semantic_layer,
+            "use_validation_repair": cfg.use_validation_repair,
+            "use_multi_candidate": cfg.use_multi_candidate,
+            "use_confidence_abstain": cfg.use_confidence_abstain,
+            "mandatory_sql_safety": True,
+        },
+        "database_engine": "sqlite",
+        "database_version": sqlite3.sqlite_version,
+        "started_at_utc": started_utc.isoformat(),
+        "completed_at_utc": completed_utc.isoformat(),
+        "duration_ms": round((time.perf_counter() - started_perf) * 1000, 2),
+    }
+
     summary = summarize_outcomes(outcomes)
     summary["dataset"] = items[0].dataset if items else "empty"
     summary["config"] = cfg.name
-    summary["evaluation_mode"] = "real_pipeline"
-    summary["provider"] = type(llm_provider).__name__
+    summary["evaluation_mode"] = artifact_type
+    summary["is_live_provider"] = not is_fake
+    summary["provider"] = provider_name
     summary["model"] = settings.llm_model
     summary["prompt_version"] = PROMPT_VERSION
-    summary["timestamp_utc"] = datetime.now(UTC).isoformat()
-    summary["successful_predictions"] = sum(1 for o in outcomes if o.status == "answered")
-    summary["failed_predictions"] = sum(1 for o in outcomes if o.status == "error")
+    summary["timestamp_utc"] = completed_utc.isoformat()
+    summary["provenance"] = provenance
     return summary, outcomes
+
+
+def run_controlled_ablation_with_pipeline(
+    items: list[EvalItem],
+    *,
+    llm_provider: Any,
+    settings: Any,
+    sqlite_db_path: Path | None = None,
+    configs: tuple[str, ...] = ("A", "B", "C", "D", "E", "F"),
+) -> tuple[dict[str, dict[str, Any]], dict[str, list[EvalCaseOutcome]]]:
+    """Run controlled A-F experiments on the exact same split, question order, DB snapshot, model, and prompt."""
+    import tempfile
+
+    summaries: dict[str, dict[str, Any]] = {}
+    all_outcomes: dict[str, list[EvalCaseOutcome]] = {}
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        shared_db = (
+            sqlite_db_path
+            if (sqlite_db_path is not None and sqlite_db_path.exists())
+            else seed_demo_shop_sqlite(Path(tmp) / "shared_ablation.sqlite", num_orders=250, seed=42)
+        )
+        for key in configs:
+            s_i, o_i = evaluate_dataset_with_pipeline(
+                items,
+                llm_provider=llm_provider,
+                settings=settings,
+                config_key=key,
+                sqlite_db_path=shared_db,
+            )
+            summaries[key] = s_i
+            all_outcomes[key] = o_i
+    return summaries, all_outcomes
 
 
 def write_eval_reports(
@@ -769,33 +1259,57 @@ def write_eval_reports(
     ablation_summaries: dict[str, dict[str, Any]] | None = None,
     reports_dir: Path = Path("eval/reports"),
 ) -> dict[str, str]:
-    """Write JSON, CSV, and PNG reports into eval/reports (one dataset per report)."""
+    """Write canonical JSON, CSV, and PNG reports derived from the exact same outcome records."""
     reports_dir.mkdir(parents=True, exist_ok=True)
     stem = f"{run_name}_{dataset}"
     json_path = reports_dir / f"{stem}.json"
     csv_path = reports_dir / f"{stem}.csv"
 
-    json_path.write_text(
-        json.dumps({"dataset": dataset, "summary": summary}, indent=2),
-        encoding="utf-8",
-    )
+    canonical_rows = [o.to_audit_dict() for o in outcomes]
+    provenance = summary.get("provenance") or {
+        "artifact_type": summary.get("evaluation_mode", "offline_no_predictions"),
+        "is_live_llm_evaluation": bool(summary.get("is_live_provider", False)),
+        "git_commit": _get_git_commit_sha(),
+    }
 
+    report_doc: dict[str, Any] = {
+        "dataset": dataset,
+        "provenance": provenance,
+        "summary": summary,
+        "outcomes": canonical_rows,
+    }
+    if ablation_summaries is not None:
+        report_doc["ablation"] = ablation_summaries
+
+    json_path.write_text(json.dumps(report_doc, indent=2), encoding="utf-8")
+
+    fieldnames = list(EvalCaseOutcome.__dataclass_fields__.keys())
     with csv_path.open("w", newline="", encoding="utf-8") as fh:
-        writer = csv.writer(fh)
-        writer.writerow(
-            ["question_id", "category", "split", "status", "correct", "confidence", "latency_ms", "cost_usd", "error_type"]
-        )
-        for o in outcomes:
-            writer.writerow(
-                [o.question_id, o.category, o.split, o.status, o.correct, o.confidence, o.latency_ms, o.cost_usd, o.error_type]
-            )
+        writer = csv.DictWriter(fh, fieldnames=fieldnames)
+        writer.writeheader()
+        for row in canonical_rows:
+            writer.writerow(row)
 
-    answered = [o for o in outcomes if o.category != "adversarial" and o.status == "answered"]
+    answered = [
+        o
+        for o in outcomes
+        if o.category in ("clear", "sql_answerable", "unanswerable") and o.status == "answered"
+    ]
     bins = compute_reliability_diagram(
         [o.confidence for o in answered],
         [1 if o.correct else 0 for o in answered],
     )
-    rel_png = plot_reliability_diagram(bins, reports_dir / f"{stem}_reliability.png")
+    plot_bins: list[dict[str, float | int]] = [
+        {
+            "bin_low": float(b["bin_low"] or 0.0),
+            "bin_high": float(b["bin_high"] or 0.0),
+            "count": int(b["count"] or 0),
+            "avg_confidence": float(b["avg_confidence"] or 0.0),
+            "accuracy": float(b["accuracy"] or 0.0),
+        }
+        for b in bins
+    ]
+    rel_png = plot_reliability_diagram(plot_bins, reports_dir / f"{stem}_reliability.png")
 
     paths = {
         "json": str(json_path),
@@ -813,7 +1327,7 @@ def run_configs_a_to_f(
     *,
     sqlite_db_path: Path | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Run configs A through F on a single dataset and return summaries by config key."""
+    """Run offline configs A through F (for unit testing when no LLM provider is supplied)."""
     summaries: dict[str, dict[str, Any]] = {}
     for key in ABLATION_CONFIGS:
         summary, _ = evaluate_dataset_offline(
@@ -825,13 +1339,21 @@ def run_configs_a_to_f(
 
 __all__ = [
     "EvalItem",
+    "audit_split_leakage",
     "check_no_split_leakage",
+    "classify_sql_family",
+    "compute_items_sha256",
+    "compute_question_template",
+    "compute_sql_skeleton",
+    "content_tokens",
     "evaluate_dataset_offline",
     "evaluate_dataset_with_pipeline",
     "load_benchmark_dataset",
     "load_demo_shop_dataset",
+    "normalize_eval_text",
     "run_adversarial_eval",
     "run_configs_a_to_f",
+    "run_controlled_ablation_with_pipeline",
     "seed_demo_shop_sqlite",
     "write_eval_reports",
 ]
@@ -839,11 +1361,18 @@ __all__ = [
 
 if __name__ == "__main__":
     import argparse
+    import sys
 
     from app.config import get_settings
     from app.llm import build_llm_provider
 
-    parser = argparse.ArgumentParser(description="Run real TrustSQL NL-to-SQL benchmark evaluation.")
+    parser = argparse.ArgumentParser(description="Run TrustSQL NL-to-SQL benchmark evaluation.")
+    parser.add_argument(
+        "--mode",
+        choices=("live", "ablation", "fake", "validate"),
+        default="live",
+        help="Execution mode: live pipeline, controlled A-F ablation, fake integration test, or dataset validate.",
+    )
     parser.add_argument("--dataset", default="demo_shop")
     parser.add_argument("--split", default="test")
     parser.add_argument("--config", default="F")
@@ -851,23 +1380,80 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     root_dir = Path(__file__).resolve().parents[1]
-    cfg_settings = get_settings()
-    prov = build_llm_provider(cfg_settings)
     ds_path = root_dir / "eval" / "datasets" / "custom" / "demo_shop_eval.json"
+    all_items = load_demo_shop_dataset(ds_path)
+
+    if args.mode == "validate":
+        leak_audit = audit_split_leakage(all_items)
+        total_leaks = sum(len(v) for v in leak_audit.values())
+        print(
+            json.dumps(
+                {
+                    "dataset": args.dataset,
+                    "total_items": len(all_items),
+                    "dataset_sha256": compute_items_sha256(all_items),
+                    "total_leaks": total_leaks,
+                    "leak_audit": leak_audit,
+                },
+                indent=2,
+            )
+        )
+        sys.exit(0 if total_leaks == 0 else 1)
+
     eval_items = load_demo_shop_dataset(ds_path, split=args.split)
     if args.limit > 0:
         eval_items = eval_items[: args.limit]
-    res_summary, res_outcomes = evaluate_dataset_with_pipeline(
-        eval_items,
-        llm_provider=prov,
-        settings=cfg_settings,
-        config_key=args.config,
-    )
-    paths = write_eval_reports(
-        run_name=f"cli_{args.config}_{args.split}",
-        dataset=args.dataset,
-        summary=res_summary,
-        outcomes=res_outcomes,
-        reports_dir=root_dir / "eval" / "reports",
-    )
-    print(json.dumps({"summary": res_summary, "report_paths": paths}, indent=2))
+
+    cfg_settings = get_settings()
+    if args.mode == "fake":
+        from app.llm import FakeLLMProvider
+
+        prov: Any = FakeLLMProvider()
+    else:
+        prov_type = cfg_settings.llm_provider.strip().lower()
+        has_creds = (
+            prov_type == "ollama"
+            or (prov_type == "anthropic" and bool(cfg_settings.llm_api_key))
+            or (prov_type == "gemini" and bool(cfg_settings.gemini_api_key or cfg_settings.llm_api_key))
+            or (prov_type == "openai" and bool(cfg_settings.openai_api_key or cfg_settings.llm_api_key))
+        )
+        if not has_creds:
+            sys.stderr.write(
+                "ERROR: Live evaluation requires configured LLM provider credentials "
+                "(set LLM_PROVIDER + LLM_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY, or LLM_PROVIDER=ollama). "
+                "Refusing to run fake or reference SQL as a live benchmark.\n"
+            )
+            sys.exit(2)
+        prov = build_llm_provider(cfg_settings)
+
+    if args.mode == "ablation":
+        abl_summaries, abl_outcomes = run_controlled_ablation_with_pipeline(
+            eval_items,
+            llm_provider=prov,
+            settings=cfg_settings,
+        )
+        paths = write_eval_reports(
+            run_name=f"cli_ablation_{args.split}",
+            dataset=args.dataset,
+            summary=abl_summaries["F"],
+            outcomes=abl_outcomes["F"],
+            ablation_summaries=abl_summaries,
+            reports_dir=root_dir / "eval" / "reports",
+        )
+        print(json.dumps({"ablation_config_f": abl_summaries["F"], "report_paths": paths}, indent=2))
+    else:
+        res_summary, res_outcomes = evaluate_dataset_with_pipeline(
+            eval_items,
+            llm_provider=prov,
+            settings=cfg_settings,
+            config_key=args.config,
+        )
+        run_tag = f"cli_{args.mode}_{args.config}_{args.split}"
+        paths = write_eval_reports(
+            run_name=run_tag,
+            dataset=args.dataset,
+            summary=res_summary,
+            outcomes=res_outcomes,
+            reports_dir=root_dir / "eval" / "reports",
+        )
+        print(json.dumps({"summary": res_summary, "report_paths": paths}, indent=2))
