@@ -57,8 +57,29 @@ def enforce_usage_quotas(
     *,
     workspace_id: str,
     settings: Settings,
+    exclude_query_id: str | None = None,
 ) -> None:
-    """Raise a clear 429 error if daily question quota or LLM budget is exhausted."""
+    """Raise a clear 429 error if concurrent limit, daily quota, or LLM budget is exhausted."""
+    running_filters = [
+        QueryLog.workspace_id == workspace_id,
+        QueryLog.status == "running",
+        QueryLog.cancelled.is_(False),
+    ]
+    if exclude_query_id:
+        running_filters.append(QueryLog.id != exclude_query_id)
+    running_count = int(
+        db.scalar(select(func.count(QueryLog.id)).where(*running_filters)) or 0
+    )
+    if running_count >= settings.max_concurrent_queries:
+        raise AppError(
+            code="CONCURRENT_QUERY_LIMIT_EXCEEDED",
+            message=(
+                f"Maximum concurrent running queries reached ({running_count}/"
+                f"{settings.max_concurrent_queries}). Please wait for an active query to finish."
+            ),
+            status_code=429,
+        )
+
     usage = get_daily_usage(db, workspace_id=workspace_id, settings=settings)
     if usage.questions_used >= settings.daily_question_quota:
         raise AppError(
@@ -76,8 +97,8 @@ def enforce_usage_quotas(
         raise AppError(
             code="DAILY_BUDGET_EXCEEDED",
             message=(
-                rf"Daily LLM budget reached (\${usage.llm_cost_usd:.4f}/"
-                rf"\${settings.daily_llm_budget_usd:.2f})."
+                f"Daily LLM budget reached (${usage.llm_cost_usd:.4f}/"
+                f"${settings.daily_llm_budget_usd:.2f})."
             ),
             status_code=429,
         )

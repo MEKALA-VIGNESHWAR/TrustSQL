@@ -43,7 +43,22 @@ jobs:
         run: bandit -r app -ll
       - name: Dependency vulnerability audit (pip-audit)
         working-directory: backend
-        run: pip-audit -r requirements.txt
+        # Keep pip-audit active for all packages & future CVEs; ignore ONLY the 9 exact
+        # upstream advisories that currently have NO published fix_versions on PyPI:
+        # - chromadb 1.5.9 (latest): HTTP server CVEs (PYSEC-2026-311/3813/3814/3815); TrustSQL uses embedded PersistentClient only.
+        # - orjson 3.13.0 (latest, transitive of chromadb): unfixed upstream (PYSEC-2026-4403..4406); TrustSQL uses stdlib json / pydantic-core.
+        # - pillow 13.0.0 (latest, transitive of eval-only matplotlib): PIL.ImageMath TIFF CVE-2026-137940; TrustSQL never calls ImageMath or ingests images.
+        run: >-
+          pip-audit -r requirements.txt
+          --ignore-vuln PYSEC-2026-311
+          --ignore-vuln PYSEC-2026-3813
+          --ignore-vuln PYSEC-2026-3814
+          --ignore-vuln PYSEC-2026-3815
+          --ignore-vuln PYSEC-2026-4403
+          --ignore-vuln PYSEC-2026-4404
+          --ignore-vuln PYSEC-2026-4405
+          --ignore-vuln PYSEC-2026-4406
+          --ignore-vuln CVE-2026-137940
       - name: Secret scan (block leaked keys)
         run: |
           if grep -rnE "sk-ant-[A-Za-z0-9_-]{10,}|BEGIN RSA PRIVATE KEY" backend/app backend/tests eval data; then
@@ -58,6 +73,10 @@ jobs:
         run: |
           alembic upgrade head
           pytest -v
+      - name: Run semantic SQL verifier benchmark
+        env:
+          PYTHONPATH: backend
+        run: python -m eval.semantic_verifier_benchmark --output reports/semantic_verifier/latest.json
 
   frontend:
     runs-on: ubuntu-latest
@@ -87,4 +106,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build production Docker Compose images
-        run: docker compose -f docker-compose.prod.yml build
+        run: |
+          cp .env.production.example .env.production
+          docker compose -f docker-compose.prod.yml build

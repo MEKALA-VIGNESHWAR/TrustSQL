@@ -10,7 +10,7 @@ from chromadb.api import ClientAPI
 from chromadb.api.models.Collection import Collection
 from networkx.algorithms.approximation import steiner_tree  # type: ignore[import-untyped]
 
-from app.core.embeddings import EmbeddingProvider
+from app.core.embeddings import EmbeddingProvider, get_embedder
 
 _WORD_RE = re.compile(r"[a-z0-9]+")
 
@@ -64,6 +64,39 @@ class RetrievalResult:
     join_paths: list[str] = field(default_factory=list)
     matched_values: list[ColumnValueDoc] = field(default_factory=list)
     verified_examples: list[VerifiedExampleDoc] = field(default_factory=list)
+    top_schema_score: float = 0.0
+    top_example_similarity: float = 0.0
+
+
+def _distance_to_cosine_similarity(distance: float) -> float:
+    """Convert squared L2 distance on unit-normalized vectors into [0, 1] cosine similarity."""
+    return round(max(0.0, min(1.0, 1.0 - (float(distance) / 2.0))), 4)
+
+
+def compute_lexical_schema_relevance(
+    question: str,
+    table_names: list[str],
+    column_names: list[str],
+) -> float:
+    """Compute real [0, 1] lexical token/trigram overlap between question and schema identifiers."""
+    q_tokens = {t for t in _WORD_RE.findall(question.lower()) if len(t) >= 3}
+    if not q_tokens:
+        return 0.0
+    schema_tokens: set[str] = set()
+    for ident in [*table_names, *column_names]:
+        for part in _WORD_RE.findall(ident.lower()):
+            if len(part) >= 2:
+                schema_tokens.add(part)
+    if not schema_tokens:
+        return 0.0
+
+    matched = 0.0
+    for qt in q_tokens:
+        if qt in schema_tokens or qt.rstrip("s") in schema_tokens:
+            matched += 1.0
+        elif any(qt.startswith(st) or st.startswith(qt) for st in schema_tokens if len(st) >= 3):
+            matched += 0.75
+    return round(max(0.0, min(1.0, matched / max(min(len(q_tokens), 4), 1))), 4)
 
 
 def _char_trigrams(text: str) -> set[str]:
@@ -287,6 +320,7 @@ class ChromaRetriever:
         scope = self._scope_filter(workspace_id, source_id)
 
         seed_tables: list[str] = []
+        top_schema_score = 0.0
         schema_count = self._schema_col.count()
         if schema_count > 0:
             res = self._schema_col.query(
@@ -295,6 +329,9 @@ class ChromaRetriever:
                 where=scope,
             )
             metas = (res.get("metadatas") or [[]])[0]
+            dists = (res.get("distances") or [[]])[0]
+            if dists:
+                top_schema_score = max(_distance_to_cosine_similarity(float(d)) for d in dists)
             for meta in metas:
                 tbl = str(meta.get("table_name", ""))
                 if tbl and tbl not in seed_tables:
@@ -332,6 +369,7 @@ class ChromaRetriever:
         expanded_tables, join_paths = expand_tables_with_steiner_tree(graph, seed_tables)
 
         examples: list[VerifiedExampleDoc] = []
+        top_example_similarity = 0.0
         ex_count = self._examples_col.count()
         if ex_count > 0:
             ex_where: dict[str, Any] = (
@@ -352,6 +390,11 @@ class ChromaRetriever:
             )
             emetas = (eres.get("metadatas") or [[]])[0]
             edocs = (eres.get("documents") or [[]])[0]
+            edists = (eres.get("distances") or [[]])[0]
+            if edists:
+                top_example_similarity = max(
+                    _distance_to_cosine_similarity(float(d)) for d in edists
+                )
             for meta, q_text in zip(emetas, edocs, strict=False):
                 examples.append(
                     VerifiedExampleDoc(
@@ -368,6 +411,8 @@ class ChromaRetriever:
             join_paths=join_paths,
             matched_values=matched_values,
             verified_examples=examples,
+            top_schema_score=top_schema_score,
+            top_example_similarity=top_example_similarity,
         )
 
 
@@ -399,3 +444,36 @@ def measure_retrieval_recall(
         if expected.issubset(retrieved):
             full_hits += 1
     return round(sum(recalls) / len(recalls), 4), round(full_hits / len(cases), 4)
+
+
+def build_retriever(
+    persist_dir: str, embedding_model: str, *, preload_embeddings: bool
+) -> ChromaRetriever:
+    """Build a ChromaRetriever with the embedder matching the indexing path.
+
+    When embeddings were preloaded at startup the sentence-transformer
+    embedder is used; otherwise the deterministic hash embedder is used for
+    both indexing and retrieval so vectors stay comparable offline.
+    """
+    embedder = get_embedder(
+        embedding_model, use_hash_fallback=not preload_embeddings
+    )
+    return ChromaRetriever(persist_dir, embedder)
+
+
+def format_retrieval_context(result: RetrievalResult) -> str:
+    """Render retrieval hits as prompt context (join paths, verified examples, value hints)."""
+    lines: list[str] = []
+    if result.join_paths:
+        lines.append("Recommended join paths across related tables:")
+        for jp in result.join_paths:
+            lines.append(f"- {jp}")
+    if result.verified_examples:
+        lines.append("Verified examples (question -> SQL):")
+        for ex in result.verified_examples:
+            lines.append(f"- Q: {ex.question}\n  SQL: {ex.sql}")
+    if result.matched_values:
+        lines.append("Matched column values mentioned in the question:")
+        for mv in result.matched_values:
+            lines.append(f"- {mv.table_name}.{mv.column_name} = {mv.value!r}")
+    return "\n".join(lines)

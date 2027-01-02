@@ -1,0 +1,28 @@
+{
+  "dataset": "demo_shop",
+  "provenance": {
+    "artifact_type": "historical_reference_only",
+    "is_live_llm_evaluation": false,
+    "is_real_pipeline": false,
+    "warning": "Historical offline UI smoke-test artifact run with predictions=None (0 generated queries). Preserved for historical provenance only; do NOT cite as model accuracy."
+  },
+  "summary": {
+    "total": 110,
+    "execution_accuracy": 0.0,
+    "execution_accuracy_ci": [
+      0.0,
+      0.0
+    ],
+    "confident_wrong_rate": 0.0,
+    "abstain_rate": 0.0,
+    "clarification_rate": 1.0,
+    "false_clarification_rate": 0.0,
+    "unsafe_blocked_rate": 1.0,
+    "median_latency_ms": 1.5,
+    "avg_cost_usd": 0.000273,
+    "ece": 0.0,
+    "brier": 0.0,
+    "dataset": "demo_shop",
+    "config": "F_full_confidence_abstain"
+  }
+}

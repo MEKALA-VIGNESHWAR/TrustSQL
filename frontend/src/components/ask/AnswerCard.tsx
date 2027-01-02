@@ -10,9 +10,11 @@ import {
   Copy,
   Download,
   Info,
+  LayoutGrid,
   Pin,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   ShieldX,
   Table2,
   ThumbsDown,
@@ -20,6 +22,8 @@ import {
   Wrench,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
+import { downloadAskExport, isMockModeEnabled } from "@/api/ask";
+import { saveAnswerToDashboard, type WidgetType } from "@/api/dashboards";
 import type {
   AskClarifyRequest,
   AskResponse,
@@ -114,6 +118,7 @@ function AnswerCardInner({
   const [selectedClarifyId, setSelectedClarifyId] = useState<string>("");
   const [clarifyText, setClarifyText] = useState("");
   const [copiedId, setCopiedId] = useState(false);
+  const [savingToDash, setSavingToDash] = useState(false);
 
   if (item.is_running) {
     return (
@@ -334,7 +339,9 @@ function AnswerCardInner({
     );
   }
 
-  if (res.status === "error") {
+  if (res.status === "error" || res.status === "cancelled") {
+    const isCancelled =
+      res.status === "cancelled" || res.error_code === "CANCELLED";
     const handleCopyReqId = async () => {
       try {
         await navigator.clipboard.writeText(res.query_log_id);
@@ -359,10 +366,13 @@ function AnswerCardInner({
           />
           <div className="flex-1">
             <h2 className="text-lead font-semibold text-text">
-              Could not complete this query
+              {isCancelled ? "Query cancelled" : "Could not complete this query"}
             </h2>
             <p className="mt-1 text-small text-text-muted">
-              {res.error_message ?? "An unexpected service error occurred."}
+              {res.error_message ??
+                (isCancelled
+                  ? "This query was cancelled before completion."
+                  : "An unexpected service error occurred.")}
             </p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
@@ -427,6 +437,35 @@ function AnswerCardInner({
     a.click();
     URL.revokeObjectURL(url);
     notify("CSV exported.", "success");
+  };
+
+  const handleSaveToDashboard = async () => {
+    if (!res.sql) {
+      notify("No validated SQL available to save.");
+      return;
+    }
+    setSavingToDash(true);
+    try {
+      const wType: WidgetType =
+        res.chart_hint === "kpi" ||
+        res.chart_hint === "line" ||
+        res.chart_hint === "bar"
+          ? res.chart_hint
+          : "table";
+      const saved = await saveAnswerToDashboard({
+        sourceId: item.connection_id,
+        queryLogId: res.query_log_id,
+        question: item.question,
+        sql: res.sql,
+        widgetType: wType,
+      });
+      notify("Saved widget to BI Dashboard.", "success");
+      navigate(`/dashboards/${saved.dashboardId}`);
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Could not save to dashboard.");
+    } finally {
+      setSavingToDash(false);
+    }
   };
 
   const handleOpenDetails = () => {
@@ -551,6 +590,13 @@ function AnswerCardInner({
       <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border pt-3">
         <TrustChip confidence={res.confidence} status={res.status} />
 
+        {res.semantic_verification?.verified ? (
+          <Badge variant="success">
+            <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Semantically Verified</span>
+          </Badge>
+        ) : null}
+
         {res.metric_badge ? (
           <Badge variant={res.metric_badge.approved ? "primary" : "warning"}>
             <span>
@@ -616,9 +662,7 @@ function AnswerCardInner({
           <Button
             variant="ghost"
             size="sm"
-            onClick={() =>
-              notify("SQL correction editor opens in Details (U5).")
-            }
+            onClick={handleOpenDetails}
           >
             <Wrench className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>Fix answer</span>
@@ -634,6 +678,38 @@ function AnswerCardInner({
             <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>Export CSV</span>
           </Button>
+          {!isMockModeEnabled() && res.answer && res.answer.rows.length > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                void downloadAskExport(res.query_log_id, "xlsx")
+                  .then(() => notify("Exported Excel (.xlsx).", "success"))
+                  .catch((e) =>
+                    notify(e instanceof Error ? e.message : "Excel export failed.")
+                  )
+              }
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>Excel</span>
+            </Button>
+          ) : null}
+          {!isMockModeEnabled() && res.sql ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() =>
+                void downloadAskExport(res.query_log_id, "sql")
+                  .then(() => notify("Exported SQL file.", "success"))
+                  .catch((e) =>
+                    notify(e instanceof Error ? e.message : "SQL export failed.")
+                  )
+              }
+            >
+              <Download className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>SQL</span>
+            </Button>
+          ) : null}
           <Button
             variant={item.pinned ? "secondary" : "ghost"}
             size="sm"
@@ -642,6 +718,17 @@ function AnswerCardInner({
             <Pin className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>{item.pinned ? "Pinned" : "Pin to Overview"}</span>
           </Button>
+          {res.sql ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={savingToDash}
+              onClick={() => void handleSaveToDashboard()}
+            >
+              <LayoutGrid className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+              <span>{savingToDash ? "Saving..." : "Save to Dashboard"}</span>
+            </Button>
+          ) : null}
           <Button variant="outline" size="sm" onClick={handleOpenDetails}>
             <Info className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
             <span>Details</span>

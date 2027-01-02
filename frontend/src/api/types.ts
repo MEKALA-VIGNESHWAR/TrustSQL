@@ -1,9 +1,11 @@
 export type AskStatus =
+  | "running"
   | "answered"
   | "needs_clarification"
   | "abstained"
   | "blocked"
-  | "error";
+  | "error"
+  | "cancelled";
 
 export type ConfidenceLabel = "high" | "medium" | "low";
 
@@ -36,9 +38,15 @@ export interface AskAnswerData {
   truncated: boolean;
 }
 
+export type ConfidenceMode =
+  | "calibrated_model"
+  | "heuristic_fallback"
+  | "unavailable";
+
 export interface AskConfidence {
   score: number;
   label: ConfidenceLabel;
+  mode?: ConfidenceMode;
 }
 
 export interface ConfidenceFactor {
@@ -84,7 +92,19 @@ export interface AskResponse {
     version: string;
     approved: boolean;
   } | null;
+  chart_hint?: "kpi" | "line" | "bar" | "table";
+  semantic_verification?: {
+    verified: boolean;
+    score: number;
+    explanation: string;
+    issues?: Array<{
+      code: string;
+      severity: "error" | "warning";
+      message: string;
+    }>;
+  } | null;
   blocked_reason_class?: string | null;
+  current_stage?: AskStageId;
   error_code?: string | null;
   error_message?: string | null;
   is_illustrative?: boolean;
@@ -93,9 +113,14 @@ export interface AskResponse {
 export interface AskRequest {
   question: string;
   connection_id: string;
+  /** Required by the backend; injected by the API client in live mode. */
+  workspace_id?: string;
+  /** Optional prior answered query_log_id for conversational follow-up context. */
+  parent_query_id?: string;
 }
 
 export interface AskClarifyRequest {
+  workspace_id?: string;
   query_log_id: string;
   selected_option_id?: string;
   free_text?: string;
@@ -148,6 +173,14 @@ export interface OverviewData {
   pinned_kpis: PinnedKpiCard[];
   needs_attention: AttentionItem[];
   recent_questions: RecentQuestionItem[];
+  overview_summary: OverviewSummary;
+}
+
+export interface OverviewSummary {
+  connected_sources: number;
+  total_tables: number;
+  total_records: number;
+  uploaded_datasets: number;
 }
 
 export interface SchemaColumnMeta {
@@ -270,12 +303,16 @@ export interface EvalRunSummary {
   name: string;
   dataset: EvalDatasetId;
   started_at: string;
-  execution_accuracy: number;
-  confident_wrong_rate: number;
-  ece: number;
-  brier_score: number;
-  abstain_rate: number;
-  median_latency_ms: number;
+  evaluation_mode?: string;
+  is_live_provider?: boolean;
+  provider?: string;
+  model?: string;
+  execution_accuracy: number | null;
+  confident_wrong_rate: number | null;
+  ece: number | null;
+  brier_score: number | null;
+  abstain_rate: number | null;
+  median_latency_ms: number | null;
   ablation: EvalAblationPoint[];
   failures: EvalFailureCase[];
 }

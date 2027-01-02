@@ -4,6 +4,26 @@
  */
 
 export interface paths {
+    "/api/runtime": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Runtime Settings
+         * @description Return non-secret runtime execution limits and feature flags.
+         */
+        get: operations["get_runtime_settings_api_runtime_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/health": {
         parameters: {
             query?: never;
@@ -55,7 +75,7 @@ export interface paths {
         put?: never;
         /**
          * Ask Question
-         * @description Run the TrustSQL Ask pipeline for a plain-English business question.
+         * @description Run the TrustSQL Ask pipeline for a plain-English business question (ANALYST+).
          */
         post: operations["ask_question_api_ask_post"];
         delete?: never;
@@ -93,7 +113,7 @@ export interface paths {
         };
         /**
          * Get Ask State
-         * @description Polling fallback returning persisted query state and final AskResponse.
+         * @description Polling fallback returning persisted query state and final AskResponse (VIEWER+).
          */
         get: operations["get_ask_state_api_ask__query_id__get"];
         put?: never;
@@ -113,7 +133,7 @@ export interface paths {
         };
         /**
          * Stream Ask Events
-         * @description Stream SSE stage events for an Ask query until it reaches a terminal state.
+         * @description Stream SSE stage events for an Ask query until it reaches a terminal state (VIEWER+).
          */
         get: operations["stream_ask_events_api_ask__query_id__events_get"];
         put?: never;
@@ -135,7 +155,7 @@ export interface paths {
         put?: never;
         /**
          * Cancel Ask Query
-         * @description Mark an in-flight query as cancelled.
+         * @description Mark an in-flight query as cancelled (ANALYST+).
          */
         post: operations["cancel_ask_query_api_ask__query_id__cancel_post"];
         delete?: never;
@@ -178,6 +198,26 @@ export interface paths {
          * @description Explicitly verify feedback SQL and promote it to workspace-scoped verified_examples.
          */
         post: operations["verify_feedback_api_feedback__feedback_id__verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Workspace Overview
+         * @description Aggregate workspace overview counts from real backend data.
+         */
+        get: operations["get_workspace_overview_api_workspaces__workspace_id__overview_get"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -379,7 +419,7 @@ export interface paths {
         put?: never;
         /**
          * Register
-         * @description Register a new user account, create a default workspace, and issue a JWT.
+         * @description Register a new user account, create a default workspace + OWNER membership, and issue a JWT.
          */
         post: operations["register_api_auth_register_post"];
         delete?: never;
@@ -402,6 +442,26 @@ export interface paths {
          * @description Authenticate a user by email and password and issue a short-lived JWT.
          */
         post: operations["login_api_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout
+         * @description Revoke the caller's active JWT and record an audit log event.
+         */
+        post: operations["logout_api_auth_logout_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -437,13 +497,13 @@ export interface paths {
         };
         /**
          * List Workspaces
-         * @description List workspaces owned by the authenticated user.
+         * @description List all workspaces where the caller is owner or an active RBAC member.
          */
         get: operations["list_workspaces_api_workspaces_get"];
         put?: never;
         /**
          * Create Workspace
-         * @description Create a new workspace owned by the authenticated user.
+         * @description Create a new workspace owned by the authenticated user with OWNER membership.
          */
         post: operations["create_workspace_api_workspaces_post"];
         delete?: never;
@@ -461,23 +521,91 @@ export interface paths {
         };
         /**
          * Get Workspace
-         * @description Return a single workspace if owned by the caller.
+         * @description Return a single workspace if the caller has VIEWER+ access.
          */
         get: operations["get_workspace_api_workspaces__workspace_id__get"];
         put?: never;
         post?: never;
         /**
          * Delete Workspace
-         * @description Delete a workspace if owned by the caller.
+         * @description Delete a workspace (requires OWNER role).
          */
         delete: operations["delete_workspace_api_workspaces__workspace_id__delete"];
         options?: never;
         head?: never;
         /**
          * Update Workspace
-         * @description Update a workspace name if owned by the caller.
+         * @description Update a workspace name (requires ADMIN or OWNER role).
          */
         patch: operations["update_workspace_api_workspaces__workspace_id__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/members": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workspace Members
+         * @description List members and roles of a workspace (VIEWER+ access).
+         */
+        get: operations["list_workspace_members_api_workspaces__workspace_id__members_get"];
+        put?: never;
+        /**
+         * Add Workspace Member
+         * @description Add or reactivate a registered user in the workspace with an RBAC role (ADMIN+).
+         */
+        post: operations["add_workspace_member_api_workspaces__workspace_id__members_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/members/{member_user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Workspace Member
+         * @description Remove a member from a workspace (ADMIN+; cannot remove primary owner).
+         */
+        delete: operations["remove_workspace_member_api_workspaces__workspace_id__members__member_user_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Workspace Member
+         * @description Update a workspace member's role or status (ADMIN+).
+         */
+        patch: operations["update_workspace_member_api_workspaces__workspace_id__members__member_user_id__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/audit-logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workspace Audit Logs
+         * @description List secret-redacted workspace audit logs (requires ADMIN+ role).
+         */
+        get: operations["list_workspace_audit_logs_api_workspaces__workspace_id__audit_logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/sources/catalog": {
@@ -556,7 +684,7 @@ export interface paths {
         post?: never;
         /**
          * Delete Workspace Source
-         * @description Remove a registered data source from the caller's workspace.
+         * @description Remove a registered data source from the caller's workspace (ADMIN+).
          */
         delete: operations["delete_workspace_source_api_workspaces__workspace_id__sources__source_id__delete"];
         options?: never;
@@ -604,6 +732,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/sources/{source_id}/suggested-questions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Suggested Questions
+         * @description Return dataset-specific suggested questions built from the profiled schema.
+         */
+        get: operations["get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/sources/{source_id}/schema/privacy": {
         parameters: {
             query?: never;
@@ -622,6 +770,26 @@ export interface paths {
          * @description Toggle sample value inclusion; strips stored samples immediately when disabled.
          */
         patch: operations["update_schema_privacy_api_workspaces__workspace_id__sources__source_id__schema_privacy_patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/sources/{source_id}/schema/tables/{table_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Update Table Description
+         * @description Persist a user-edited description for a profiled table.
+         */
+        patch: operations["update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch"];
         trace?: never;
     };
     "/api/workspaces/{workspace_id}/sources/{source_id}/semantic": {
@@ -768,6 +936,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Detail
+         * @description Return dataset metadata, persisted analytics, tables, relationships, and initial preview.
+         */
+        get: operations["get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Dataset
+         * @description Delete dataset, drop its staging table, remove uploaded file, and clean source.
+         */
+        delete: operations["delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/analytics/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Dataset Analytics
+         * @description Recompute and persist dataset analytics from the stored uploaded file.
+         */
+        post: operations["refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dataset Preview
+         * @description Return searchable, paginated preview rows for an uploaded file or staged table.
+         */
+        get: operations["get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/workspaces/{workspace_id}/datasets/{dataset_id}/profile": {
         parameters: {
             query?: never;
@@ -808,7 +1040,111 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/workspaces/{workspace_id}/datasets/{dataset_id}": {
+    "/api/workspaces/{workspace_id}/datasets/upload-zip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Upload Zip Dataset
+         * @description Upload a .zip bundle, securely extract, profile all files, and detect relationships.
+         */
+        post: operations["upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/relationships": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Review Zip Relationships
+         * @description Confirm, edit, or reject detected relationships for an uploaded dataset.
+         */
+        put: operations["review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/tables/{table_name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Rename Dataset Table
+         * @description Rename a staged table inside an imported dataset and refresh its profiled metadata.
+         */
+        patch: operations["rename_dataset_table_api_workspaces__workspace_id__datasets__dataset_id__tables__table_name__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/datasets/{dataset_id}/reupload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Reupload Dataset
+         * @description Replace an existing dataset's file and staged tables while preserving its ID and DataSource.
+         */
+        put: operations["reupload_dataset_api_workspaces__workspace_id__datasets__dataset_id__reupload_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/saved-queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Saved Queries
+         * @description List reusable saved queries in a workspace (VIEWER+).
+         */
+        get: operations["list_saved_queries_api_workspaces__workspace_id__saved_queries_get"];
+        put?: never;
+        /**
+         * Create Saved Query
+         * @description Create a validated reusable SavedQuery (ANALYST+).
+         */
+        post: operations["create_saved_query_api_workspaces__workspace_id__saved_queries_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/saved-queries/{saved_query_id}": {
         parameters: {
             query?: never;
             header?: never;
@@ -819,10 +1155,302 @@ export interface paths {
         put?: never;
         post?: never;
         /**
-         * Delete Dataset
-         * @description Delete dataset, drop its staging table, remove uploaded file, and clean source.
+         * Delete Saved Query
+         * @description Delete a SavedQuery (ANALYST+).
          */
-        delete: operations["delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete"];
+        delete: operations["delete_saved_query_api_workspaces__workspace_id__saved_queries__saved_query_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Saved Query
+         * @description Update a reusable SavedQuery, re-validating SQL when changed (ANALYST+).
+         */
+        patch: operations["update_saved_query_api_workspaces__workspace_id__saved_queries__saved_query_id__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/dashboards": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Dashboards
+         * @description List dashboards visible to the caller in a workspace (VIEWER+).
+         */
+        get: operations["list_dashboards_api_workspaces__workspace_id__dashboards_get"];
+        put?: never;
+        /**
+         * Create Dashboard
+         * @description Create a BI dashboard in the workspace (ANALYST+).
+         */
+        post: operations["create_dashboard_api_workspaces__workspace_id__dashboards_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/dashboards/{dashboard_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Dashboard
+         * @description Fetch a dashboard and its ordered widgets (VIEWER+ respecting sharing).
+         */
+        get: operations["get_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Dashboard
+         * @description Delete a dashboard (creator with ANALYST+ or ADMIN+).
+         */
+        delete: operations["delete_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Dashboard
+         * @description Rename, share/unshare, or save layout of a dashboard (ANALYST+).
+         */
+        patch: operations["update_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/dashboards/{dashboard_id}/widgets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Dashboard Widget
+         * @description Add a widget referencing a SavedQuery (or validated SQL) and execute its initial live query.
+         */
+        post: operations["add_dashboard_widget_api_workspaces__workspace_id__dashboards__dashboard_id__widgets_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/dashboards/{dashboard_id}/widgets/{widget_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove Dashboard Widget
+         * @description Remove a widget from a dashboard (ANALYST+).
+         */
+        delete: operations["remove_dashboard_widget_api_workspaces__workspace_id__dashboards__dashboard_id__widgets__widget_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Dashboard Widget
+         * @description Update a widget's title, chart type, layout width, or query (ANALYST+).
+         */
+        patch: operations["update_dashboard_widget_api_workspaces__workspace_id__dashboards__dashboard_id__widgets__widget_id__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/dashboards/{dashboard_id}/widgets/reorder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Reorder Dashboard Widgets
+         * @description Reorder widgets on a dashboard atomically (ANALYST+).
+         */
+        post: operations["reorder_dashboard_widgets_api_workspaces__workspace_id__dashboards__dashboard_id__widgets_reorder_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/dashboards/{dashboard_id}/execute": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Execute Dashboard
+         * @description Re-validate and execute all widgets on a dashboard live with optional date filters (VIEWER+).
+         */
+        post: operations["execute_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__execute_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/reports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Scheduled Reports
+         * @description List scheduled reports in a workspace (VIEWER+).
+         */
+        get: operations["list_scheduled_reports_api_workspaces__workspace_id__reports_get"];
+        put?: never;
+        /**
+         * Create Scheduled Report
+         * @description Create a scheduled report and compute its next UTC execution time (ANALYST+).
+         */
+        post: operations["create_scheduled_report_api_workspaces__workspace_id__reports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/reports/{report_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Scheduled Report
+         * @description Get a single scheduled report definition (VIEWER+).
+         */
+        get: operations["get_scheduled_report_api_workspaces__workspace_id__reports__report_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Scheduled Report
+         * @description Delete a scheduled report (ANALYST+).
+         */
+        delete: operations["delete_scheduled_report_api_workspaces__workspace_id__reports__report_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Scheduled Report
+         * @description Update schedule, timezone, recipients, alert rule, or enabled flag (ANALYST+).
+         */
+        patch: operations["update_scheduled_report_api_workspaces__workspace_id__reports__report_id__patch"];
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/reports/{report_id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Scheduled Report Now
+         * @description Execute a scheduled report immediately through the durable background job worker (ANALYST+).
+         */
+        post: operations["run_scheduled_report_now_api_workspaces__workspace_id__reports__report_id__run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/reports/{report_id}/executions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Report Executions
+         * @description List execution history for a scheduled report (VIEWER+).
+         */
+        get: operations["list_report_executions_api_workspaces__workspace_id__reports__report_id__executions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/reports/{report_id}/executions/{execution_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Failed Report Execution
+         * @description Retry a failed report execution via a new tracked worker job (ANALYST+).
+         */
+        post: operations["retry_failed_report_execution_api_workspaces__workspace_id__reports__report_id__executions__execution_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Workspace Jobs
+         * @description List durable background jobs in the workspace (VIEWER+).
+         */
+        get: operations["list_workspace_jobs_api_workspaces__workspace_id__jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/workspaces/{workspace_id}/jobs/{job_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Cancel Workspace Job
+         * @description Request cancellation of a queued or running background job (ANALYST+).
+         */
+        post: operations["cancel_workspace_job_api_workspaces__workspace_id__jobs__job_id__cancel_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -832,6 +1460,19 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AlertConditionPayload
+         * @description Optional metric threshold condition triggering an alert banner.
+         */
+        AlertConditionPayload: {
+            /**
+             * Operator
+             * @enum {string}
+             */
+            operator: "gt" | "lt" | "gte" | "lte" | "eq";
+            /** Threshold */
+            threshold: number;
+        };
         /**
          * AskAnswerData
          * @description Tabular query answer returned to the client.
@@ -951,6 +1592,10 @@ export interface components {
             reproducibility?: {
                 [key: string]: string;
             } | null;
+            /** Semantic Verification */
+            semantic_verification?: {
+                [key: string]: unknown;
+            } | null;
             /** Current Stage */
             current_stage?: string | null;
             /** Blocked Reason Class */
@@ -962,7 +1607,7 @@ export interface components {
         };
         /**
          * AskTiming
-         * @description Latency, token, and cost accounting for a query.
+         * @description Latency, token, cost, and stage-level timing accounting for a query.
          */
         AskTiming: {
             /** Latency Ms */
@@ -971,9 +1616,84 @@ export interface components {
             tokens: number;
             /** Cost Usd */
             cost_usd: number;
+            /** Stage Timings Ms */
+            stage_timings_ms?: {
+                [key: string]: number;
+            };
+        };
+        /**
+         * AuditLogResponse
+         * @description Secret-redacted workspace audit log record.
+         */
+        AuditLogResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string | null;
+            /** Actor */
+            actor: string;
+            /** Action */
+            action: string;
+            /** Detail */
+            detail?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * BackgroundJobResponse
+         * @description Durable background job status representation.
+         */
+        BackgroundJobResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Job Type */
+            job_type: string;
+            /** Idempotency Key */
+            idempotency_key: string;
+            /** Status */
+            status: string;
+            /** Attempts */
+            attempts: number;
+            /** Max Attempts */
+            max_attempts: number;
+            /** Cancel Requested */
+            cancel_requested: boolean;
+            /** Error Message */
+            error_message: string;
+            /**
+             * Scheduled For
+             * Format: date-time
+             */
+            scheduled_for: string;
+            /** Started At */
+            started_at: string | null;
+            /** Finished At */
+            finished_at: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /** Body_reupload_dataset_api_workspaces__workspace_id__datasets__dataset_id__reupload_put */
+        Body_reupload_dataset_api_workspaces__workspace_id__datasets__dataset_id__reupload_put: {
+            /** File */
+            file: string;
         };
         /** Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post */
         Body_upload_dataset_api_workspaces__workspace_id__datasets_upload_post: {
+            /** File */
+            file: string;
+        };
+        /** Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post */
+        Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post: {
             /** File */
             file: string;
         };
@@ -988,6 +1708,30 @@ export interface components {
             status: string;
             /** Cancelled */
             cancelled: boolean;
+        };
+        /**
+         * CategoricalColumnStats
+         * @description Frequency distribution for a categorical/text column.
+         */
+        CategoricalColumnStats: {
+            /** Column */
+            column: string;
+            /** Unique Count */
+            unique_count: number;
+            /** Top Values */
+            top_values?: components["schemas"]["CategoryFrequency"][];
+        };
+        /**
+         * CategoryFrequency
+         * @description Frequency and share of one categorical value.
+         */
+        CategoryFrequency: {
+            /** Value */
+            value: string;
+            /** Count */
+            count: number;
+            /** Pct */
+            pct: number;
         };
         /**
          * ClarificationOption
@@ -1022,6 +1766,22 @@ export interface components {
             unique_pct: number;
             /** Sample Values */
             sample_values?: string[];
+            /**
+             * Display Name
+             * @default
+             */
+            display_name: string;
+            /**
+             * Column Role
+             * @default text
+             * @enum {string}
+             */
+            column_role: "measure" | "dimension" | "date" | "identifier" | "text";
+            /**
+             * Pk Candidate
+             * @default false
+             */
+            pk_candidate: boolean;
         };
         /**
          * ConfidenceFactor
@@ -1034,6 +1794,177 @@ export interface components {
             value: number;
             /** Effect */
             effect: string;
+        };
+        /**
+         * CorrelationMatrix
+         * @description Pearson correlation matrix across numerical columns.
+         */
+        CorrelationMatrix: {
+            /** Columns */
+            columns?: string[];
+            /** Matrix */
+            matrix?: number[][];
+        };
+        /**
+         * DashboardCreateRequest
+         * @description Create a BI dashboard.
+         */
+        DashboardCreateRequest: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Is Shared
+             * @default true
+             */
+            is_shared: boolean;
+            /** Layout */
+            layout?: {
+                [key: string]: unknown;
+            };
+        };
+        /**
+         * DashboardDetailResponse
+         * @description Full dashboard representation including ordered widgets.
+         */
+        DashboardDetailResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Is Shared */
+            is_shared: boolean;
+            /** Layout */
+            layout?: {
+                [key: string]: unknown;
+            };
+            /** Widgets */
+            widgets?: components["schemas"]["DashboardWidgetResponse"][];
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * DashboardExecuteRequest
+         * @description Optional ISO date filter parameters when refreshing a live dashboard.
+         */
+        DashboardExecuteRequest: {
+            /** Date From */
+            date_from?: string | null;
+            /** Date To */
+            date_to?: string | null;
+        };
+        /**
+         * DashboardSummaryResponse
+         * @description Dashboard list item.
+         */
+        DashboardSummaryResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Is Shared */
+            is_shared: boolean;
+            /**
+             * Widget Count
+             * @default 0
+             */
+            widget_count: number;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * DashboardUpdateRequest
+         * @description Rename, share, or update layout of a BI dashboard.
+         */
+        DashboardUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Is Shared */
+            is_shared?: boolean | null;
+            /** Layout */
+            layout?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
+         * DashboardWidgetResponse
+         * @description Dashboard widget representation.
+         */
+        DashboardWidgetResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Dashboard Id */
+            dashboard_id: string;
+            /** Saved Query Id */
+            saved_query_id: string | null;
+            /** Source Id */
+            source_id: string;
+            /** Title */
+            title: string;
+            /**
+             * Widget Type
+             * @enum {string}
+             */
+            widget_type: "kpi" | "line" | "bar" | "pie" | "area" | "table";
+            /** Sql */
+            sql: string;
+            /** Chart Config */
+            chart_config?: {
+                [key: string]: unknown;
+            };
+            /** Position */
+            position: number;
+            /** Width Cols */
+            width_cols: number;
+            result?: components["schemas"]["WidgetResultData"] | null;
+            /** Last Executed At */
+            last_executed_at?: string | null;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
         };
         /**
          * DataSourceRegisterRequest
@@ -1089,6 +2020,74 @@ export interface components {
             schema_changed: boolean;
         };
         /**
+         * DatasetAnalytics
+         * @description Complete statistical, categorical, correlation, and overview analytics.
+         */
+        DatasetAnalytics: {
+            /** File Name */
+            file_name: string;
+            /** File Size Bytes */
+            file_size_bytes: number;
+            /** Row Count */
+            row_count: number;
+            /** Column Count */
+            column_count: number;
+            /** Duplicate Rows */
+            duplicate_rows: number;
+            /** Total Null Cells */
+            total_null_cells: number;
+            /**
+             * Chunked Streaming
+             * @default false
+             */
+            chunked_streaming: boolean;
+            /** Columns */
+            columns?: components["schemas"]["DatasetColumnOverview"][];
+            /** Numeric Stats */
+            numeric_stats?: components["schemas"]["NumericColumnStats"][];
+            /** Categorical Stats */
+            categorical_stats?: components["schemas"]["CategoricalColumnStats"][];
+            correlation?: components["schemas"]["CorrelationMatrix"] | null;
+            /**
+             * Computed At
+             * Format: date-time
+             */
+            computed_at: string;
+        };
+        /**
+         * DatasetColumnOverview
+         * @description Per-column overview combining type, nulls, and uniqueness.
+         */
+        DatasetColumnOverview: {
+            /** Name */
+            name: string;
+            /** Original Name */
+            original_name: string;
+            /** Data Type */
+            data_type: string;
+            /** Null Count */
+            null_count: number;
+            /** Null Pct */
+            null_pct: number;
+            /** Unique Count */
+            unique_count: number;
+            /** Unique Pct */
+            unique_pct: number;
+        };
+        /**
+         * DatasetDetailResponse
+         * @description Full dataset record, computed analytics, tables, relationships, and initial preview page.
+         */
+        DatasetDetailResponse: {
+            dataset: components["schemas"]["DatasetResponse"];
+            analytics?: components["schemas"]["DatasetAnalytics"] | null;
+            preview?: components["schemas"]["DatasetPreviewResponse"] | null;
+            /** Tables */
+            tables?: components["schemas"]["TableProfile"][];
+            /** Relationships */
+            relationships?: components["schemas"]["RelationshipProfile"][];
+        };
+        /**
          * DatasetImportRequest
          * @description Parameters for importing a profiled dataset into workspace staging.
          */
@@ -1097,6 +2096,26 @@ export interface components {
             sheet_name?: string | null;
             /** Table Name */
             table_name?: string | null;
+        };
+        /**
+         * DatasetPreviewResponse
+         * @description Paginated, searchable preview rows for an uploaded dataset.
+         */
+        DatasetPreviewResponse: {
+            /** Dataset Id */
+            dataset_id: string;
+            /** Columns */
+            columns?: string[];
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[];
+            /** Total Rows */
+            total_rows: number;
+            /** Page */
+            page: number;
+            /** Page Size */
+            page_size: number;
         };
         /**
          * DatasetProfileRequest
@@ -1117,6 +2136,18 @@ export interface components {
             duplicate_rows: number;
             /** Columns */
             columns?: components["schemas"]["UploadColumnProfile"][];
+            /**
+             * Detected Encoding
+             * @default
+             */
+            detected_encoding: string;
+            /**
+             * Detected Delimiter
+             * @default
+             */
+            detected_delimiter: string;
+            /** Warnings */
+            warnings?: string[];
         };
         /**
          * DatasetResponse
@@ -1133,7 +2164,7 @@ export interface components {
              * File Type
              * @enum {string}
              */
-            file_type: "csv" | "xlsx";
+            file_type: "csv" | "xlsx" | "json" | "zip";
             /** Sheet Names */
             sheet_names?: string[];
             /**
@@ -1156,6 +2187,11 @@ export interface components {
             /** Status */
             status: string;
             /**
+             * File Size Bytes
+             * @default 0
+             */
+            file_size_bytes: number;
+            /**
              * Row Count
              * @default 0
              */
@@ -1166,6 +2202,14 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * DatasetTableRenameRequest
+         * @description Request payload for renaming a staged dataset table.
+         */
+        DatasetTableRenameRequest: {
+            /** New Name */
+            new_name: string;
         };
         /**
          * EntityDraft
@@ -1323,6 +2367,20 @@ export interface components {
             version: string;
         };
         /**
+         * HistogramBin
+         * @description Histogram bin for a numerical column.
+         */
+        HistogramBin: {
+            /** Label */
+            label: string;
+            /** Low */
+            low: number;
+            /** High */
+            high: number;
+            /** Count */
+            count: number;
+        };
+        /**
          * HistoryItem
          * @description Summary item in paginated query history.
          */
@@ -1445,6 +2503,51 @@ export interface components {
             reason: string;
         };
         /**
+         * NumericColumnStats
+         * @description Summary statistics and distribution for a numerical column.
+         */
+        NumericColumnStats: {
+            /** Column */
+            column: string;
+            /** Count */
+            count: number;
+            /** Min */
+            min?: number | null;
+            /** Max */
+            max?: number | null;
+            /** Mean */
+            mean?: number | null;
+            /** Median */
+            median?: number | null;
+            /** Std */
+            std?: number | null;
+            /** Q1 */
+            q1?: number | null;
+            /** Q3 */
+            q3?: number | null;
+            /**
+             * Outlier Count
+             * @default 0
+             */
+            outlier_count: number;
+            /** Histogram */
+            histogram?: components["schemas"]["HistogramBin"][];
+        };
+        /**
+         * OverviewSummaryResponse
+         * @description Aggregated workspace overview counts from real backend data.
+         */
+        OverviewSummaryResponse: {
+            /** Connected Sources */
+            connected_sources: number;
+            /** Total Tables */
+            total_tables: number;
+            /** Total Records */
+            total_records: number;
+            /** Uploaded Datasets */
+            uploaded_datasets: number;
+        };
+        /**
          * PinCreateRequest
          * @description Pin a validated query as a dashboard KPI/card.
          */
@@ -1524,7 +2627,7 @@ export interface components {
         };
         /**
          * RelationshipProfile
-         * @description Foreign key or inferred join relationship between two tables.
+         * @description Foreign key, user-confirmed, or inferred join relationship between two tables.
          */
         RelationshipProfile: {
             /** From Table */
@@ -1539,12 +2642,353 @@ export interface components {
              * Origin
              * @enum {string}
              */
-            origin: "enforced" | "inferred";
+            origin: "enforced" | "user_confirmed" | "inferred";
             /**
              * Confidence
              * @default 1
              */
             confidence: number;
+        };
+        /**
+         * ReportExecutionResponse
+         * @description Single report execution and delivery record.
+         */
+        ReportExecutionResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Report Id */
+            report_id: string;
+            /** Job Id */
+            job_id: string | null;
+            /** Trigger */
+            trigger: string;
+            /** Status */
+            status: string;
+            /** Delivery Channel */
+            delivery_channel: string;
+            /** Recipients */
+            recipients: string[];
+            /** Alert Triggered */
+            alert_triggered: boolean;
+            /** Summary Text */
+            summary_text: string;
+            /** Error Message */
+            error_message: string;
+            /** Attempt */
+            attempt: number;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            started_at: string;
+            /** Finished At */
+            finished_at: string | null;
+        };
+        /**
+         * ReviewedRelationship
+         * @description User-reviewed relationship between two tables in an uploaded ZIP dataset.
+         */
+        ReviewedRelationship: {
+            /** From Table */
+            from_table: string;
+            /** From Column */
+            from_column: string;
+            /** To Table */
+            to_table: string;
+            /** To Column */
+            to_column: string;
+            /**
+             * Cardinality
+             * @default many_to_one
+             * @enum {string}
+             */
+            cardinality: "one_to_many" | "many_to_one" | "one_to_one";
+            /**
+             * Confirmed
+             * @default true
+             */
+            confirmed: boolean;
+        };
+        /**
+         * RuntimeSettingsResponse
+         * @description Non-secret runtime guardrails and configuration for the UI.
+         */
+        RuntimeSettingsResponse: {
+            /** App Env */
+            app_env: string;
+            /** Auth Enabled */
+            auth_enabled: boolean;
+            /** Llm Provider */
+            llm_provider: string;
+            /** Llm Model */
+            llm_model: string;
+            /** Llm Model Fast */
+            llm_model_fast: string;
+            /** Num Candidates */
+            num_candidates: number;
+            /** Query Timeout S */
+            query_timeout_s: number;
+            /** Row Limit */
+            row_limit: number;
+            /** Confidence Abstain */
+            confidence_abstain: number;
+            /** Send Sample Values */
+            send_sample_values: boolean;
+            /** Insights Enabled */
+            insights_enabled: boolean;
+            /** Daily Question Quota */
+            daily_question_quota: number;
+            /** Daily Llm Budget Usd */
+            daily_llm_budget_usd: number;
+        };
+        /**
+         * SavedQueryCreateRequest
+         * @description Create a reusable validated SavedQuery.
+         */
+        SavedQueryCreateRequest: {
+            /** Source Id */
+            source_id: string;
+            /** Query Log Id */
+            query_log_id?: string | null;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Question
+             * @default
+             */
+            question: string;
+            /** Sql */
+            sql: string;
+            /**
+             * Default Chart Type
+             * @default table
+             * @enum {string}
+             */
+            default_chart_type: "kpi" | "line" | "bar" | "pie" | "area" | "table";
+            /**
+             * Date Column
+             * @default
+             */
+            date_column: string;
+        };
+        /**
+         * SavedQueryResponse
+         * @description SavedQuery representation.
+         */
+        SavedQueryResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Source Id */
+            source_id: string;
+            /** Query Log Id */
+            query_log_id: string | null;
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Question */
+            question: string;
+            /** Sql */
+            sql: string;
+            /**
+             * Default Chart Type
+             * @enum {string}
+             */
+            default_chart_type: "kpi" | "line" | "bar" | "pie" | "area" | "table";
+            /** Date Column */
+            date_column: string;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * SavedQueryUpdateRequest
+         * @description Update a reusable SavedQuery.
+         */
+        SavedQueryUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Question */
+            question?: string | null;
+            /** Sql */
+            sql?: string | null;
+            /** Default Chart Type */
+            default_chart_type?: ("kpi" | "line" | "bar" | "pie" | "area" | "table") | null;
+            /** Date Column */
+            date_column?: string | null;
+        };
+        /**
+         * ScheduledReportCreateRequest
+         * @description Create a scheduled analytics report or threshold alert.
+         */
+        ScheduledReportCreateRequest: {
+            /** Name */
+            name: string;
+            /**
+             * Target Type
+             * @default dashboard
+             * @enum {string}
+             */
+            target_type: "dashboard" | "saved_query";
+            /** Dashboard Id */
+            dashboard_id?: string | null;
+            /** Saved Query Id */
+            saved_query_id?: string | null;
+            /**
+             * Frequency
+             * @default daily
+             * @enum {string}
+             */
+            frequency: "daily" | "weekly" | "monthly";
+            /**
+             * Timezone
+             * @default UTC
+             */
+            timezone: string;
+            /**
+             * Hour Local
+             * @default 9
+             */
+            hour_local: number;
+            /**
+             * Minute Local
+             * @default 0
+             */
+            minute_local: number;
+            /**
+             * Day Of Week
+             * @default 0
+             */
+            day_of_week: number;
+            /**
+             * Day Of Month
+             * @default 1
+             */
+            day_of_month: number;
+            /** Recipients */
+            recipients: string[];
+            /**
+             * Channel
+             * @default email
+             * @enum {string}
+             */
+            channel: "email" | "slack" | "webhook";
+            alert_condition?: components["schemas"]["AlertConditionPayload"] | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+        };
+        /**
+         * ScheduledReportResponse
+         * @description ScheduledReport representation.
+         */
+        ScheduledReportResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** Name */
+            name: string;
+            /**
+             * Target Type
+             * @enum {string}
+             */
+            target_type: "dashboard" | "saved_query";
+            /** Dashboard Id */
+            dashboard_id: string | null;
+            /** Saved Query Id */
+            saved_query_id: string | null;
+            /**
+             * Frequency
+             * @enum {string}
+             */
+            frequency: "daily" | "weekly" | "monthly";
+            /** Timezone */
+            timezone: string;
+            /** Hour Local */
+            hour_local: number;
+            /** Minute Local */
+            minute_local: number;
+            /** Day Of Week */
+            day_of_week: number;
+            /** Day Of Month */
+            day_of_month: number;
+            /** Recipients */
+            recipients: string[];
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "email" | "slack" | "webhook";
+            /** Alert Condition */
+            alert_condition?: {
+                [key: string]: unknown;
+            };
+            /** Enabled */
+            enabled: boolean;
+            /** Next Run At */
+            next_run_at: string | null;
+            /** Last Run At */
+            last_run_at: string | null;
+            /** Created By */
+            created_by: string;
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            updated_at: string;
+        };
+        /**
+         * ScheduledReportUpdateRequest
+         * @description Update a scheduled report schedule, recipients, alert rule, or enabled state.
+         */
+        ScheduledReportUpdateRequest: {
+            /** Name */
+            name?: string | null;
+            /** Frequency */
+            frequency?: ("daily" | "weekly" | "monthly") | null;
+            /** Timezone */
+            timezone?: string | null;
+            /** Hour Local */
+            hour_local?: number | null;
+            /** Minute Local */
+            minute_local?: number | null;
+            /** Day Of Week */
+            day_of_week?: number | null;
+            /** Day Of Month */
+            day_of_month?: number | null;
+            /** Recipients */
+            recipients?: string[] | null;
+            /** Enabled */
+            enabled?: boolean | null;
+            alert_condition?: components["schemas"]["AlertConditionPayload"] | null;
         };
         /**
          * SchemaDiscoveryResponse
@@ -1734,7 +3178,7 @@ export interface components {
              * @default inferred
              * @enum {string}
              */
-            origin: "enforced" | "inferred" | "manual";
+            origin: "enforced" | "user_confirmed" | "inferred" | "manual";
             /**
              * Status
              * @default inferred
@@ -1763,6 +3207,24 @@ export interface components {
             dialect: string;
         };
         /**
+         * SuggestedQuestionsResponse
+         * @description Dataset-specific suggested questions (additive Track D response).
+         */
+        SuggestedQuestionsResponse: {
+            /** Source Id */
+            source_id: string;
+            /** Questions */
+            questions?: string[];
+        };
+        /**
+         * TableDescriptionUpdateRequest
+         * @description Persist a user-edited description for a profiled table.
+         */
+        TableDescriptionUpdateRequest: {
+            /** Description */
+            description: string;
+        };
+        /**
          * TableProfile
          * @description Discovered table metadata with row count and column profiles.
          */
@@ -1778,6 +3240,17 @@ export interface components {
             row_count: number;
             /** Columns */
             columns?: components["schemas"]["ColumnProfile"][];
+            /**
+             * Table Role
+             * @default dimension
+             * @enum {string}
+             */
+            table_role: "fact" | "dimension";
+            /**
+             * Description
+             * @default
+             */
+            description: string;
         };
         /**
          * TokenResponse
@@ -1810,6 +3283,21 @@ export interface components {
             null_count: number;
             /** Null Pct */
             null_pct: number;
+            /**
+             * Converted Type
+             * @default
+             */
+            converted_type: string;
+            /**
+             * Conversion Failures
+             * @default 0
+             */
+            conversion_failures: number;
+            /**
+             * Date Ambiguous
+             * @default false
+             */
+            date_ambiguous: boolean;
         };
         /**
          * UsageResponse
@@ -1866,6 +3354,92 @@ export interface components {
             ctx?: Record<string, never>;
         };
         /**
+         * WidgetCreateRequest
+         * @description Add a widget referencing a SavedQuery or validated SQL definition.
+         */
+        WidgetCreateRequest: {
+            /** Title */
+            title: string;
+            /**
+             * Widget Type
+             * @default bar
+             * @enum {string}
+             */
+            widget_type: "kpi" | "line" | "bar" | "pie" | "area" | "table";
+            /** Saved Query Id */
+            saved_query_id?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Sql */
+            sql?: string | null;
+            /** Chart Config */
+            chart_config?: {
+                [key: string]: unknown;
+            };
+            /**
+             * Width Cols
+             * @default 6
+             */
+            width_cols: number;
+        };
+        /**
+         * WidgetReorderRequest
+         * @description Ordered list of widget IDs for atomic widget reordering.
+         */
+        WidgetReorderRequest: {
+            /** Widget Ids */
+            widget_ids: string[];
+        };
+        /**
+         * WidgetResultData
+         * @description Live or last-executed tabular payload for a dashboard widget.
+         */
+        WidgetResultData: {
+            /** Columns */
+            columns?: string[];
+            /** Rows */
+            rows?: {
+                [key: string]: unknown;
+            }[];
+            /**
+             * Row Count
+             * @default 0
+             */
+            row_count: number;
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+            /**
+             * Execution Ms
+             * @default 0
+             */
+            execution_ms: number;
+            /** Error */
+            error?: string | null;
+        };
+        /**
+         * WidgetUpdateRequest
+         * @description Edit widget visualization, configuration, size, or referenced query.
+         */
+        WidgetUpdateRequest: {
+            /** Title */
+            title?: string | null;
+            /** Widget Type */
+            widget_type?: ("kpi" | "line" | "bar" | "pie" | "area" | "table") | null;
+            /** Saved Query Id */
+            saved_query_id?: string | null;
+            /** Sql */
+            sql?: string | null;
+            /** Chart Config */
+            chart_config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Width Cols */
+            width_cols?: number | null;
+        };
+        /**
          * WorkspaceCreateRequest
          * @description Payload for POST /api/workspaces.
          */
@@ -1874,8 +3448,63 @@ export interface components {
             name: string;
         };
         /**
+         * WorkspaceMemberCreateRequest
+         * @description Add an existing user to a workspace with a specific role.
+         */
+        WorkspaceMemberCreateRequest: {
+            /** Email */
+            email: string;
+            /**
+             * Role
+             * @default VIEWER
+             * @enum {string}
+             */
+            role: "OWNER" | "ADMIN" | "ANALYST" | "VIEWER";
+        };
+        /**
+         * WorkspaceMemberResponse
+         * @description Public representation of a workspace member.
+         */
+        WorkspaceMemberResponse: {
+            /** Id */
+            id: string;
+            /** Workspace Id */
+            workspace_id: string;
+            /** User Id */
+            user_id: string;
+            /** Email */
+            email: string;
+            /** Full Name */
+            full_name: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "OWNER" | "ADMIN" | "ANALYST" | "VIEWER";
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "active" | "revoked";
+            /**
+             * Created At
+             * Format: date-time
+             */
+            created_at: string;
+        };
+        /**
+         * WorkspaceMemberUpdateRequest
+         * @description Update a workspace member's role or status.
+         */
+        WorkspaceMemberUpdateRequest: {
+            /** Role */
+            role?: ("OWNER" | "ADMIN" | "ANALYST" | "VIEWER") | null;
+            /** Status */
+            status?: ("active" | "revoked") | null;
+        };
+        /**
          * WorkspaceResponse
-         * @description Workspace representation.
+         * @description Workspace representation with caller's effective RBAC role.
          */
         WorkspaceResponse: {
             /** Id */
@@ -1884,6 +3513,12 @@ export interface components {
             name: string;
             /** Owner Id */
             owner_id: string;
+            /**
+             * Role
+             * @default OWNER
+             * @enum {string}
+             */
+            role: "OWNER" | "ADMIN" | "ANALYST" | "VIEWER";
             /**
              * Created At
              * Format: date-time
@@ -1903,6 +3538,62 @@ export interface components {
             /** Name */
             name: string;
         };
+        /**
+         * ZipFileSummary
+         * @description Per-file extraction and staging summary inside a ZIP dataset bundle.
+         */
+        ZipFileSummary: {
+            /** Filename */
+            filename: string;
+            /** Table Name */
+            table_name: string;
+            /**
+             * File Type
+             * @enum {string}
+             */
+            file_type: "csv" | "xlsx" | "json";
+            /** Row Count */
+            row_count: number;
+            /** Column Count */
+            column_count: number;
+            /** Warnings */
+            warnings?: string[];
+        };
+        /**
+         * ZipRelationshipReviewRequest
+         * @description Confirm, edit, or reject detected relationships for a ZIP dataset.
+         */
+        ZipRelationshipReviewRequest: {
+            /** Relationships */
+            relationships?: components["schemas"]["ReviewedRelationship"][];
+        };
+        /**
+         * ZipSkippedFile
+         * @description Unsupported or malformed file skipped during ZIP extraction.
+         */
+        ZipSkippedFile: {
+            /** Filename */
+            filename: string;
+            /** Reason */
+            reason: string;
+        };
+        /**
+         * ZipUploadResponse
+         * @description Unified multi-file ZIP upload, profiling, and relationship-detection result.
+         */
+        ZipUploadResponse: {
+            dataset: components["schemas"]["DatasetResponse"];
+            /** Source Id */
+            source_id: string;
+            /** Files Processed */
+            files_processed?: components["schemas"]["ZipFileSummary"][];
+            /** Skipped Files */
+            skipped_files?: components["schemas"]["ZipSkippedFile"][];
+            /** Tables */
+            tables?: components["schemas"]["TableProfile"][];
+            /** Relationships */
+            relationships?: components["schemas"]["RelationshipProfile"][];
+        };
     };
     responses: never;
     parameters: never;
@@ -1912,6 +3603,26 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+    get_runtime_settings_api_runtime_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuntimeSettingsResponse"];
+                };
+            };
+        };
+    };
     get_health_api_health_get: {
         parameters: {
             query?: never;
@@ -2189,6 +3900,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["FeedbackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_workspace_overview_api_workspaces__workspace_id__overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OverviewSummaryResponse"];
                 };
             };
             /** @description Validation Error */
@@ -2611,6 +4355,35 @@ export interface operations {
             };
         };
     };
+    logout_api_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_me_api_auth_me_get: {
         parameters: {
             query?: never;
@@ -2796,6 +4569,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WorkspaceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workspace_members_api_workspaces__workspace_id__members_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceMemberResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_workspace_member_api_workspaces__workspace_id__members_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceMemberCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceMemberResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_workspace_member_api_workspaces__workspace_id__members__member_user_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                member_user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_workspace_member_api_workspaces__workspace_id__members__member_user_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                member_user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceMemberUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspaceMemberResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workspace_audit_logs_api_workspaces__workspace_id__audit_logs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditLogResponse"][];
                 };
             };
             /** @description Validation Error */
@@ -3048,6 +4997,40 @@ export interface operations {
             };
         };
     };
+    get_suggested_questions_api_workspaces__workspace_id__sources__source_id__suggested_questions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SuggestedQuestionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     update_schema_privacy_api_workspaces__workspace_id__sources__source_id__schema_privacy_patch: {
         parameters: {
             query?: never;
@@ -3063,6 +5046,45 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["SchemaPrivacyUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SchemaDiscoveryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_table_description_api_workspaces__workspace_id__sources__source_id__schema_tables__table_name__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                source_id: string;
+                table_name: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TableDescriptionUpdateRequest"];
             };
         };
         responses: {
@@ -3372,6 +5394,145 @@ export interface operations {
             };
         };
     };
+    get_dataset_detail_api_workspaces__workspace_id__datasets__dataset_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_dataset_analytics_api_workspaces__workspace_id__datasets__dataset_id__analytics_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetAnalytics"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dataset_preview_api_workspaces__workspace_id__datasets__dataset_id__preview_get: {
+        parameters: {
+            query?: {
+                search?: string;
+                table_name?: string;
+                page?: number;
+                page_size?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     profile_dataset_api_workspaces__workspace_id__datasets__dataset_id__profile_post: {
         parameters: {
             query?: never;
@@ -3448,7 +5609,44 @@ export interface operations {
             };
         };
     };
-    delete_dataset_api_workspaces__workspace_id__datasets__dataset_id__delete: {
+    upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_upload_zip_dataset_api_workspaces__workspace_id__datasets_upload_zip_post"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ZipUploadResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    review_zip_relationships_api_workspaces__workspace_id__datasets__dataset_id__relationships_put: {
         parameters: {
             query?: never;
             header?: {
@@ -3460,6 +5658,191 @@ export interface operations {
             };
             cookie?: never;
         };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZipRelationshipReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RelationshipProfile"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_dataset_table_api_workspaces__workspace_id__datasets__dataset_id__tables__table_name__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                table_name: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DatasetTableRenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reupload_dataset_api_workspaces__workspace_id__datasets__dataset_id__reupload_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                dataset_id: string;
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["Body_reupload_dataset_api_workspaces__workspace_id__datasets__dataset_id__reupload_put"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DatasetResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_saved_queries_api_workspaces__workspace_id__saved_queries_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedQueryResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_saved_query_api_workspaces__workspace_id__saved_queries_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedQueryCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedQueryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_saved_query_api_workspaces__workspace_id__saved_queries__saved_query_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                saved_query_id: string;
+            };
+            cookie?: never;
+        };
         requestBody?: never;
         responses: {
             /** @description Successful Response */
@@ -3468,6 +5851,753 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_saved_query_api_workspaces__workspace_id__saved_queries__saved_query_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                saved_query_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedQueryUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedQueryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_dashboards_api_workspaces__workspace_id__dashboards_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardSummaryResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_dashboard_api_workspaces__workspace_id__dashboards_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DashboardUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_dashboard_widget_api_workspaces__workspace_id__dashboards__dashboard_id__widgets_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WidgetCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardWidgetResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_dashboard_widget_api_workspaces__workspace_id__dashboards__dashboard_id__widgets__widget_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+                widget_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_dashboard_widget_api_workspaces__workspace_id__dashboards__dashboard_id__widgets__widget_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+                widget_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WidgetUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardWidgetResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reorder_dashboard_widgets_api_workspaces__workspace_id__dashboards__dashboard_id__widgets_reorder_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WidgetReorderRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    execute_dashboard_api_workspaces__workspace_id__dashboards__dashboard_id__execute_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                dashboard_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["DashboardExecuteRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DashboardDetailResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_scheduled_reports_api_workspaces__workspace_id__reports_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledReportResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_scheduled_report_api_workspaces__workspace_id__reports_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduledReportCreateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledReportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_scheduled_report_api_workspaces__workspace_id__reports__report_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledReportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_scheduled_report_api_workspaces__workspace_id__reports__report_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_scheduled_report_api_workspaces__workspace_id__reports__report_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ScheduledReportUpdateRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ScheduledReportResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_scheduled_report_now_api_workspaces__workspace_id__reports__report_id__run_post: {
+        parameters: {
+            query?: {
+                run_async?: boolean;
+                max_attempts?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportExecutionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_report_executions_api_workspaces__workspace_id__reports__report_id__executions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                report_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportExecutionResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_failed_report_execution_api_workspaces__workspace_id__reports__report_id__executions__execution_id__retry_post: {
+        parameters: {
+            query?: {
+                run_async?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                report_id: string;
+                execution_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReportExecutionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workspace_jobs_api_workspaces__workspace_id__jobs_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundJobResponse"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_workspace_job_api_workspaces__workspace_id__jobs__job_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                workspace_id: string;
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BackgroundJobResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

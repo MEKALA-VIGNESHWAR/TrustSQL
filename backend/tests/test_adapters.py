@@ -110,3 +110,106 @@ def test_postgres_privilege_evaluation_refuses_writable_roles() -> None:
         ).is_readonly
         is True
     )
+    assert (
+        evaluate_postgres_privileges(
+            is_superuser=False,
+            can_create_public=False,
+            write_priv_count=0,
+            has_bypassrls=True,
+        ).is_readonly
+        is False
+    )
+    assert (
+        evaluate_postgres_privileges(
+            is_superuser=False,
+            can_create_public=False,
+            write_priv_count=0,
+            has_admin_role_privs=True,
+        ).is_readonly
+        is False
+    )
+    assert (
+        evaluate_postgres_privileges(
+            is_superuser=False,
+            can_create_public=False,
+            write_priv_count=0,
+            creatable_schemas=("ds_tenant_a",),
+        ).is_readonly
+        is False
+    )
+
+
+def test_sqlite_adapter_enforces_query_execution_timeout_and_recovers_pool(
+    tmp_path: Path,
+) -> None:
+    """SqliteAdapter interrupts expensive queries via progress handler and leaves pool reusable."""
+    import time
+
+    dsn = _create_sample_sqlite(tmp_path / "timeout_test.db")
+    adapter = SqliteAdapter(dsn, timeout_s=5)
+    try:
+        expensive_sql = (
+            "WITH ten(v) AS (VALUES (1),(2),(3),(4),(5),(6),(7),(8),(9),(10)) "
+            "SELECT COUNT(*) FROM ten a, ten b, ten c, ten d, ten e, ten f, ten g, ten h, ten i"
+        )
+        t0 = time.monotonic()
+        with pytest.raises(AppError) as timeout_err:
+            adapter.execute_readonly(expensive_sql, timeout_s=0.05, max_rows=10)
+        elapsed = time.monotonic() - t0
+
+        assert timeout_err.value.code == "QUERY_TIMEOUT"
+        assert timeout_err.value.status_code == 408
+        assert elapsed < 2.0
+
+        # Pooled connection must remain completely usable with progress handler cleared
+        follow_up = adapter.execute_readonly("SELECT COUNT(*) AS cnt FROM prod_mst", timeout_s=2)
+        assert follow_up.rows == [{"cnt": 2}]
+    finally:
+        adapter.close()
+
+
+def test_postgres_adapter_search_path_isolation_and_timeout_mapping() -> None:
+    """PostgresAdapter isolates ds_* search_path without ', public' and maps statement timeouts."""
+    from unittest.mock import MagicMock
+
+    from app.db.adapters.postgres import PostgresAdapter
+
+    executed_sql: list[str] = []
+
+    mock_result = MagicMock()
+    mock_result.keys.return_value = ["ord_id"]
+    mock_result.fetchmany.return_value = [(101,)]
+
+    mock_conn = MagicMock()
+    mock_conn.__enter__.return_value = mock_conn
+    mock_conn.__exit__.return_value = False
+
+    def _side_effect(clause: object, *args: object, **kwargs: object) -> MagicMock:
+        del args, kwargs
+        executed_sql.append(str(clause))
+        return mock_result
+
+    mock_conn.execute.side_effect = _side_effect
+    mock_engine = MagicMock()
+    mock_engine.connect.return_value = mock_conn
+
+    adapter = PostgresAdapter("postgresql+psycopg://ro:pw@localhost:5432/db", schema="ds_abc123")
+    adapter._engine = mock_engine
+
+    res = adapter.execute_readonly("SELECT ord_id FROM ord_hdr", timeout_s=3, max_rows=10)
+    assert res.rows == [{"ord_id": 101}]
+    assert 'SET LOCAL search_path = "ds_abc123"' in executed_sql
+    assert not any("public" in stmt for stmt in executed_sql if "search_path" in stmt)
+
+    # Verify statement timeout maps to AppError(QUERY_TIMEOUT, 408)
+    def _timeout_effect(clause: object, *args: object, **kwargs: object) -> MagicMock:
+        del args, kwargs
+        if "SELECT" in str(clause):
+            raise OperationalError("SELECT 1", {}, Exception("canceling statement due to statement timeout"))
+        return mock_result
+
+    mock_conn.execute.side_effect = _timeout_effect
+    with pytest.raises(AppError) as pg_timeout:
+        adapter.execute_readonly("SELECT ord_id FROM ord_hdr", timeout_s=0.1)
+    assert pg_timeout.value.code == "QUERY_TIMEOUT"
+    assert pg_timeout.value.status_code == 408

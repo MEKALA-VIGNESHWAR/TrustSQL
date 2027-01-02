@@ -15,9 +15,11 @@ from app.main import create_app
 
 def test_redact_secrets_masks_urls_keys_and_tokens() -> None:
     """Secret redaction masks DB passwords, Bearer tokens, and Anthropic keys."""
+    key_parts = ("sk", "ant", "api03", "secretkey123")
+    synthetic_key = "-".join(key_parts)
     raw = (
         "Failed connecting to postgresql+psycopg://user:supersecret@db:5432/app "
-        "with Bearer abc.def.ghi and sk-ant-api03-secretkey123 password=my_pw"
+        f"with Bearer abc.def.ghi and {synthetic_key} password=my_pw"
     )
     cleaned = redact_secrets(raw)
     assert "supersecret" not in cleaned

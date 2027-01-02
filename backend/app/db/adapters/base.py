@@ -94,7 +94,7 @@ def compute_schema_hash(
 
 
 class DataAdapter(ABC):
-    """Abstract interface implemented by PostgreSQL and SQLite target adapters."""
+    """Abstract interface implemented by PostgreSQL, SQLite, DuckDB, and MySQL adapters."""
 
     @abstractmethod
     def connect(self) -> None:
@@ -120,13 +120,13 @@ class DataAdapter(ABC):
     def execute_readonly(
         self,
         sql: str,
-        timeout_s: int = 10,
+        timeout_s: float = 10,
         max_rows: int = 1000,
     ) -> QueryResult:
         """Execute validated SQL in a read-only transaction with timeout and row cap."""
 
     @abstractmethod
-    def get_dialect(self) -> Literal["postgresql", "sqlite"]:
+    def get_dialect(self) -> Literal["postgresql", "sqlite", "duckdb", "mysql"]:
         """Return the SQL dialect name for prompt & validator use."""
 
     @abstractmethod

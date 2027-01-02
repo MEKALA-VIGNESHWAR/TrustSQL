@@ -4,7 +4,12 @@ import yaml  # type: ignore[import-untyped]
 
 from app.core.errors import AppError
 from app.core.executor import execute_validated_query
-from app.core.validator import SQLDialect, validate_sql
+from app.core.validator import (
+    SQLDialect,
+    default_schema_for_dialect,
+    normalize_dialect,
+    validate_sql,
+)
 from app.db.adapters.base import DataAdapter
 from app.schemas.schema import RelationshipProfile, TableProfile
 from app.schemas.semantic import (
@@ -57,11 +62,17 @@ def bootstrap_semantic_draft(
         )
         for col in tbl.columns:
             col_lower = col.data_type.lower()
-            if not col.is_primary_key and any(h in col_lower for h in _NUMERIC_HINTS):
+            # Role-aware drafting (fall back to datatype hints for profiles
+            # stored before column classification existed).
+            role = col.column_role
+            if role == "text" and any(h in col_lower for h in _NUMERIC_HINTS):
+                role = "measure"
+            pretty_col = (col.display_name or col.name).replace("_", " ").title()
+            if role == "measure" and not col.is_primary_key:
                 metrics.append(
                     SemanticMetricDef(
                         id=f"sum_{tbl.name}_{col.name}",
-                        name=f"Total {col.name.replace('_', ' ').title()}",
+                        name=f"Total {pretty_col}",
                         description=f"Estimated sum of {tbl.name}.{col.name}.",
                         sql_expression=f"SUM({col.name})",
                         table_name=tbl.name,
@@ -69,14 +80,33 @@ def bootstrap_semantic_draft(
                         status="inferred",
                     )
                 )
-            elif not col.is_primary_key:
+                metrics.append(
+                    SemanticMetricDef(
+                        id=f"avg_{tbl.name}_{col.name}",
+                        name=f"Average {pretty_col}",
+                        description=f"Estimated average of {tbl.name}.{col.name}.",
+                        sql_expression=f"AVG({col.name})",
+                        table_name=tbl.name,
+                        synonyms=[f"average {col.name.replace('_', ' ')}"],
+                        status="inferred",
+                    )
+                )
+            elif role in ("dimension", "date") and not col.is_primary_key:
+                synonyms = [col.name.replace("_", " ")]
+                if role == "date":
+                    synonyms += [
+                        f"{col.name.replace('_', ' ')} by day",
+                        f"{col.name.replace('_', ' ')} by week",
+                        f"{col.name.replace('_', ' ')} by month",
+                        f"{col.name.replace('_', ' ')} by year",
+                    ]
                 dimensions.append(
                     SemanticDimensionDef(
                         id=f"{tbl.name}_{col.name}",
-                        name=col.name.replace("_", " ").title(),
+                        name=pretty_col,
                         table_name=tbl.name,
                         column_name=col.name,
-                        synonyms=[col.name.replace("_", " ")],
+                        synonyms=synonyms,
                         status="inferred",
                     )
                 )
@@ -134,7 +164,7 @@ def match_semantic_terms(
 
 def validate_metric_sql(sql: str, dialect: str = "postgresql") -> tuple[bool, str]:
     """Validate that a metric SQL query is a single read-only SELECT via the core validator."""
-    norm_dialect: SQLDialect = "sqlite" if dialect == "sqlite" else "postgresql"
+    norm_dialect: SQLDialect = normalize_dialect(dialect)
     result, _ = validate_sql(sql, dialect=norm_dialect, row_limit=1)
     if not result.valid:
         return False, "; ".join(result.errors)
@@ -154,12 +184,28 @@ def test_metric_expression(
     elif table_name.strip():
         safe_table = table_name.strip().replace('"', '""')
         where_clause = f" WHERE {filters.strip()}" if filters.strip() else ""
-        sql = f'SELECT ({expr}) AS metric_value FROM "{safe_table}"{where_clause} LIMIT 1'
+        sql = f'SELECT ({expr}) AS metric_value FROM "{safe_table}"{where_clause} LIMIT 1'  # nosec B608 — always validated via validate_sql before execution
     else:
         sql = f"SELECT ({expr}) AS metric_value LIMIT 1"
 
     dialect = adapter.get_dialect()
-    validation, validated = validate_sql(sql, dialect=dialect, adapter=adapter, row_limit=1)
+    discovered_tables = adapter.get_schema()
+    allowed_schema: dict[str, set[str]] = {
+        t.name: {c.name for c in t.columns} for t in discovered_tables
+    }
+    default_schema = (
+        discovered_tables[0].schema_name
+        if discovered_tables and discovered_tables[0].schema_name
+        else default_schema_for_dialect(dialect)
+    )
+    validation, validated = validate_sql(
+        sql,
+        dialect=dialect,
+        allowed_schema=allowed_schema,
+        default_schema=default_schema,
+        adapter=adapter,
+        row_limit=1,
+    )
     if not validation.valid or validated is None:
         return MetricTestResponse(valid=False, sql=sql, reason="; ".join(validation.errors))
 
@@ -200,3 +246,43 @@ def import_semantic_yaml(yaml_text: str) -> SemanticLayerPayload:
             status_code=400,
         )
     return SemanticLayerPayload.model_validate(parsed)
+
+
+def generate_suggested_questions(
+    tables: list[TableProfile],
+    layer: SemanticLayerPayload | None = None,
+    limit: int = 6,
+) -> list[str]:
+    """Generate dataset-specific suggested questions from profiled schema.
+
+    Deterministic templates built only from this dataset's tables, columns,
+    and drafted metrics — no domain assumptions and no demo dataset names.
+    Fact-like tables are preferred when ordering questions.
+    """
+    questions: list[str] = []
+
+    def _add(text: str) -> None:
+        if text not in questions and len(questions) < limit:
+            questions.append(text)
+
+    del layer  # ordering/metrics come from the profile itself
+    ordered = sorted(tables, key=lambda t: (t.table_role != "fact", t.name))
+    for tbl in ordered:
+        pretty = (tbl.name.replace("_", " ")).title()
+        _add(f"How many records are in {pretty}?")
+        measures = [c for c in tbl.columns if c.column_role == "measure"]
+        for col in measures[:2]:
+            label = (col.display_name or col.name).replace("_", " ")
+            _add(f"What is the total {label} in {pretty}?")
+            _add(f"What is the average {label} in {pretty}?")
+        dates = [c for c in tbl.columns if c.column_role == "date"]
+        for col in dates[:1]:
+            label = (col.display_name or col.name).replace("_", " ")
+            _add(f"Show {pretty} records by month using {label}.")
+        dims = [c for c in tbl.columns if c.column_role == "dimension"]
+        for col in dims[:1]:
+            label = (col.display_name or col.name).replace("_", " ")
+            _add(f"Show the count of {pretty} by {label}.")
+        if len(questions) >= limit:
+            break
+    return questions[:limit]

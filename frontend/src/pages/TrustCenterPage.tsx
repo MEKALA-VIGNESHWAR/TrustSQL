@@ -1,7 +1,15 @@
-import { Suspense, lazy, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 import { CheckCircle2, Lock, ShieldAlert, ShieldCheck } from "lucide-react";
+import {
+  isMockModeEnabled,
+  listWorkspaceSources,
+  type WorkspaceSourceSummary,
+} from "@/api/ask";
+import { useRuntimeSettings } from "@/api/runtime";
+import { updateSchemaPrivacy } from "@/api/schema";
 import { PageContainer, PageHeading } from "@/components/PageContainer";
 import { ErrorState, LoadingState } from "@/components/States";
+import { useToast } from "@/components/Toast";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
@@ -23,7 +31,39 @@ const VALIDATOR_STEPS = [
 
 export function TrustCenterPage() {
   const health = useHealth();
+  const runtime = useRuntimeSettings();
+  const { notify } = useToast();
   const [sendSamplesToLlm, setSendSamplesToLlm] = useState(true);
+  const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
+
+  useEffect(() => {
+    if (runtime.data) {
+      setSendSamplesToLlm(runtime.data.send_sample_values);
+    }
+  }, [runtime.data]);
+
+  useEffect(() => {
+    if (isMockModeEnabled()) return;
+    void listWorkspaceSources().then(setSources);
+  }, []);
+
+  const handlePrivacyToggle = async (checked: boolean) => {
+    setSendSamplesToLlm(checked);
+    const activeSource = sources[0];
+    if (!activeSource || isMockModeEnabled()) return;
+    try {
+      await updateSchemaPrivacy(activeSource.id, checked);
+      notify(
+        checked
+          ? `Sample values enabled for ${activeSource.name}.`
+          : `Sample values stripped for ${activeSource.name}.`,
+        "success"
+      );
+    } catch (err) {
+      setSendSamplesToLlm(!checked);
+      notify(err instanceof Error ? err.message : "Failed to update privacy setting.");
+    }
+  };
 
   return (
     <PageContainer>
@@ -54,8 +94,12 @@ export function TrustCenterPage() {
             <Badge variant="success">Enforced in DB</Badge>
           </div>
           <p className="mt-2 text-small text-text-muted">
-            Target queries execute as <span className="font-mono text-text">demo_ro</span>{" "}
-            with CONNECT + SELECT privileges only and a 10s statement timeout.
+            Target queries execute as a verified read-only role{" "}
+            {sources[0] ? (
+              <span className="font-mono text-text">({sources[0].name})</span>
+            ) : null}{" "}
+            with SELECT privileges only and a{" "}
+            {runtime.data?.query_timeout_s ?? 10}s statement timeout.
           </p>
         </div>
 
@@ -68,7 +112,7 @@ export function TrustCenterPage() {
             <Switch
               aria-label="Send small sample values to LLM"
               checked={sendSamplesToLlm}
-              onCheckedChange={setSendSamplesToLlm}
+              onCheckedChange={(v) => void handlePrivacyToggle(v)}
             />
           </div>
           <p className="mt-2 text-small text-text-muted">

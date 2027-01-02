@@ -45,6 +45,9 @@ class Settings(BaseSettings):
         '"claude-haiku-5-5":{"input_per_1m":0.8,"output_per_1m":4.0}}'
     )
     ollama_url: str = "http://localhost:11434"
+    gemini_api_key: str = ""
+    openai_api_key: str = ""
+    openai_base_url: str = "https://api.openai.com/v1"
 
     # Embeddings & vector store
     embedding_model: str = "all-MiniLM-L6-v2"
@@ -54,14 +57,22 @@ class Settings(BaseSettings):
 
     # Privacy
     send_sample_values: bool = True
+    pii_masking_enabled: bool = True
+    pii_column_patterns: str = "ssn,password,password_hash,secret,token,api_key,credit_card,card_number"
 
     # File uploads & staging
     max_upload_mb: int = Field(default=25, ge=1, le=200)
     max_zip_uncompressed_mb: int = Field(default=100, ge=1, le=500)
     upload_staging_dir: str = "./data/uploads"
+    dataset_retention_hours: int = Field(default=24, ge=1, le=8760)
 
     # Pipeline & safety settings
     num_candidates: int = Field(default=3, ge=1, le=5)
+    enable_retrieval: bool = True
+    enable_semantic_layer: bool = True
+    enable_validation_repair: bool = True
+    enable_multi_candidate: bool = True
+    enable_confidence_abstain: bool = True
     query_timeout_s: int = Field(default=10, ge=1, le=120)
     row_limit: int = Field(default=1000, ge=1, le=10000)
     cost_threshold: int = Field(default=100000, ge=1)
@@ -70,6 +81,7 @@ class Settings(BaseSettings):
     cache_ttl_s: int = Field(default=3600, ge=0)
     daily_question_quota: int = Field(default=500, ge=1)
     daily_llm_budget_usd: float = Field(default=5.0, ge=0.0)
+    max_concurrent_queries: int = Field(default=5, ge=1, le=100)
     insights_enabled: bool = True
 
     cors_origins: str = "http://localhost:5173,http://localhost:3000"
@@ -78,6 +90,16 @@ class Settings(BaseSettings):
     max_request_bytes: int = Field(default=27262976, ge=1024)
     enforce_migrations: bool = False
     metrics_enabled: bool = True
+
+    # Background jobs & scheduled report delivery
+    redis_url: str = ""
+    smtp_host: str = ""
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_email: str = "reports@trustsql.local"
+    smtp_use_tls: bool = True
+    report_outbox_dir: str = "./data/report_outbox"
 
     @model_validator(mode="after")
     def validate_production_safety(self) -> "Settings":
@@ -106,6 +128,10 @@ class Settings(BaseSettings):
     def get_trusted_hosts_list(self) -> list[str]:
         """Parse comma-separated trusted hosts into a clean list."""
         return [host.strip() for host in self.trusted_hosts.split(",") if host.strip()]
+
+    def get_pii_column_patterns(self) -> list[str]:
+        """Return lowercased column-name substrings that should be masked as PII."""
+        return [p.strip().lower() for p in self.pii_column_patterns.split(",") if p.strip()]
 
     def get_llm_cost_table(self) -> dict[str, dict[str, float]]:
         """Parse per-1M-token pricing table from LLM_COST_TABLE_JSON."""
@@ -142,7 +168,14 @@ class Settings(BaseSettings):
                         }
                     )
         if not sources and self.target_db_url:
-            dialect = "sqlite" if self.target_db_url.startswith("sqlite") else "postgresql"
+            if self.target_db_url.startswith("sqlite"):
+                dialect = "sqlite"
+            elif self.target_db_url.startswith("duckdb"):
+                dialect = "duckdb"
+            elif self.target_db_url.startswith("mysql"):
+                dialect = "mysql"
+            else:
+                dialect = "postgresql"
             sources.append(
                 {
                     "id": "demo_shop",

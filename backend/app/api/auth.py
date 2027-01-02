@@ -2,15 +2,21 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Header, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_user, limiter
 from app.config import Settings, get_settings
+from app.core.audit import record_audit_event
 from app.core.errors import AppError
-from app.core.security import create_access_token, hash_password, verify_password
-from app.db.models import User, Workspace
+from app.core.security import (
+    create_access_token,
+    hash_password,
+    revoke_access_token,
+    verify_password,
+)
+from app.db.models import User, Workspace, WorkspaceMember
 from app.db.session import get_db
 from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse, UserResponse
 
@@ -36,7 +42,7 @@ def register(
     settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
 ) -> TokenResponse:
-    """Register a new user account, create a default workspace, and issue a JWT."""
+    """Register a new user account, create a default workspace + OWNER membership, and issue a JWT."""
     del request
     normalized_email = payload.email.strip().lower()
     existing = db.scalar(select(User).where(User.email == normalized_email))
@@ -58,6 +64,23 @@ def register(
 
     default_ws = Workspace(name="Default Workspace", owner_id=user.id)
     db.add(default_ws)
+    db.flush()
+
+    db.add(
+        WorkspaceMember(
+            workspace_id=default_ws.id,
+            user_id=user.id,
+            role="OWNER",
+            status="active",
+        )
+    )
+    record_audit_event(
+        db,
+        workspace_id=default_ws.id,
+        actor=user.email,
+        action="auth_registered",
+        detail={"user_id": user.id, "default_workspace_id": default_ws.id},
+    )
     db.commit()
     db.refresh(user)
 
@@ -86,11 +109,31 @@ def login(
     normalized_email = payload.email.strip().lower()
     user = db.scalar(select(User).where(User.email == normalized_email))
     if user is None or not user.is_active or not verify_password(payload.password, user.password_hash):
+        record_audit_event(
+            db,
+            workspace_id=None,
+            actor=normalized_email,
+            action="auth_login_failed",
+            detail={"reason": "invalid_credentials"},
+            commit=True,
+        )
         raise AppError(
             code="INVALID_CREDENTIALS",
             message="Invalid email or password.",
             status_code=401,
         )
+
+    primary_ws_id = db.scalar(
+        select(Workspace.id).where(Workspace.owner_id == user.id).limit(1)
+    )
+    record_audit_event(
+        db,
+        workspace_id=primary_ws_id,
+        actor=user.email,
+        action="auth_login_succeeded",
+        detail={"user_id": user.id},
+        commit=True,
+    )
 
     token = create_access_token(
         subject=user.id,
@@ -101,6 +144,31 @@ def login(
         access_token=token,
         expires_in=settings.jwt_expire_minutes * 60,
         user=_to_user_response(user),
+    )
+
+
+@router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
+def logout(
+    current_user: Annotated[User, Depends(get_current_user)],
+    settings: Annotated[Settings, Depends(get_settings)],
+    db: Annotated[Session, Depends(get_db)],
+    authorization: Annotated[str | None, Header()] = None,
+) -> None:
+    """Revoke the caller's active JWT and record an audit log event."""
+    if authorization and authorization.lower().startswith("bearer "):
+        raw_token = authorization.split(" ", 1)[1].strip()
+        revoke_access_token(raw_token, settings.jwt_secret)
+
+    primary_ws_id = db.scalar(
+        select(Workspace.id).where(Workspace.owner_id == current_user.id).limit(1)
+    )
+    record_audit_event(
+        db,
+        workspace_id=primary_ws_id,
+        actor=current_user.email,
+        action="auth_logout",
+        detail={"user_id": current_user.id},
+        commit=True,
     )
 
 

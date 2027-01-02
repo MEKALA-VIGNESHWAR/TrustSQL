@@ -7,9 +7,15 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.api.deps import get_current_user, get_workspace_for_user
+from app.api.deps import (
+    get_current_user,
+    get_workspace_admin,
+    get_workspace_analyst,
+    get_workspace_for_user,
+)
 from app.api.sources import build_adapter
 from app.config import Settings, get_settings
+from app.core.audit import record_audit_event
 from app.core.crypto import decrypt_secret
 from app.core.errors import AppError
 from app.core.semantic import (
@@ -108,6 +114,13 @@ def _save_new_version(
         created_by=user_id,
     )
     db.add(row)
+    record_audit_event(
+        db,
+        workspace_id=workspace_id,
+        actor=user_id,
+        action="semantic_layer_updated",
+        detail={"source_id": source_id, "version": next_ver, "status": overall_status},
+    )
     db.commit()
     db.refresh(row)
     return row
@@ -148,7 +161,7 @@ def get_semantic_layer(
 def update_semantic_layer(
     source_id: str,
     payload: SemanticLayerPayload,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> SemanticLayerVersionResponse:
@@ -165,7 +178,7 @@ def update_semantic_layer(
 )
 def bootstrap_semantic_layer(
     source_id: str,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> SemanticLayerVersionResponse:
@@ -197,14 +210,14 @@ def bootstrap_semantic_layer(
 def test_semantic_metric(
     source_id: str,
     payload: MetricTestRequest,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_analyst)],
     settings: Annotated[Settings, Depends(get_settings)],
     db: Annotated[Session, Depends(get_db)],
 ) -> MetricTestResponse:
     """Validate and execute a metric expression through the read-only adapter."""
     src = _get_source(db, workspace.id, source_id)
     dsn = decrypt_secret(src.encrypted_dsn, settings.encryption_key)
-    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s)
+    adapter = build_adapter(src.dialect, dsn, timeout_s=settings.query_timeout_s, schema=src.staging_schema or None)
     try:
         return test_metric_expression(
             adapter,
@@ -237,7 +250,7 @@ def export_semantic_to_yaml(
 def import_semantic_from_yaml(
     source_id: str,
     payload: SemanticYamlPayload,
-    workspace: Annotated[Workspace, Depends(get_workspace_for_user)],
+    workspace: Annotated[Workspace, Depends(get_workspace_admin)],
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> SemanticLayerVersionResponse:

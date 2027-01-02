@@ -1,0 +1,207 @@
+{
+  "benchmark_name": "semantic_sql_verifier",
+  "benchmark_version": "1.0",
+  "executed_at_utc": "2027-01-02T17:58:45.882982+00:00",
+  "git_commit": "46caccb024b0",
+  "duration_ms": 145.94,
+  "total_cases": 54,
+  "categories": 8,
+  "confusion_matrix": {
+    "true_positive": 29,
+    "true_negative": 22,
+    "false_positive": 3,
+    "false_negative": 0
+  },
+  "metrics": {
+    "accuracy": 0.9444,
+    "precision": 0.9062,
+    "recall": 1.0,
+    "f1": 0.9508,
+    "false_positive_rate": 0.12,
+    "false_negative_rate": 0.0
+  },
+  "per_category": {
+    "aggregation": {
+      "total_cases": 10,
+      "confusion_matrix": {
+        "true_positive": 6,
+        "true_negative": 4,
+        "false_positive": 0,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0
+      }
+    },
+    "coincidental_execution_equality": {
+      "total_cases": 4,
+      "confusion_matrix": {
+        "true_positive": 0,
+        "true_negative": 3,
+        "false_positive": 1,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 0.75,
+        "precision": 0.0,
+        "recall": null,
+        "f1": null,
+        "false_positive_rate": 0.25,
+        "false_negative_rate": null
+      }
+    },
+    "date_logic": {
+      "total_cases": 7,
+      "confusion_matrix": {
+        "true_positive": 3,
+        "true_negative": 4,
+        "false_positive": 0,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0
+      }
+    },
+    "joins": {
+      "total_cases": 10,
+      "confusion_matrix": {
+        "true_positive": 5,
+        "true_negative": 5,
+        "false_positive": 0,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0
+      }
+    },
+    "null_handling": {
+      "total_cases": 5,
+      "confusion_matrix": {
+        "true_positive": 3,
+        "true_negative": 2,
+        "false_positive": 0,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": 0.0,
+        "false_negative_rate": 0.0
+      }
+    },
+    "semantic_mistakes": {
+      "total_cases": 7,
+      "confusion_matrix": {
+        "true_positive": 1,
+        "true_negative": 4,
+        "false_positive": 2,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 0.7143,
+        "precision": 0.3333,
+        "recall": 1.0,
+        "f1": 0.5,
+        "false_positive_rate": 0.3333,
+        "false_negative_rate": 0.0
+      }
+    },
+    "sql_structure": {
+      "total_cases": 5,
+      "confusion_matrix": {
+        "true_positive": 5,
+        "true_negative": 0,
+        "false_positive": 0,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": null,
+        "false_negative_rate": 0.0
+      }
+    },
+    "valid_unusual_sql": {
+      "total_cases": 6,
+      "confusion_matrix": {
+        "true_positive": 6,
+        "true_negative": 0,
+        "false_positive": 0,
+        "false_negative": 0
+      },
+      "metrics": {
+        "accuracy": 1.0,
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1": 1.0,
+        "false_positive_rate": null,
+        "false_negative_rate": 0.0
+      }
+    }
+  },
+  "mismatches": [
+    {
+      "case_id": "sem_bad_missing_status_filter_blindspot",
+      "category": "semantic_mistakes",
+      "mismatch_type": "false_positive",
+      "expected_semantically_valid": false,
+      "predicted_verified": true,
+      "question": "What is total revenue from completed orders?",
+      "candidate_sql": "SELECT SUM(amount) AS rev FROM orders",
+      "explanation": "Missing business status='completed' filter (known heuristic blind spot tracked honestly).",
+      "verifier_explanation": "Verified: SQL metrics, aggregations, filters, joins, and grain match the business question."
+    },
+    {
+      "case_id": "sem_bad_wrong_sort_limit_blindspot",
+      "category": "semantic_mistakes",
+      "mismatch_type": "false_positive",
+      "expected_semantically_valid": false,
+      "predicted_verified": true,
+      "question": "Show the top 5 highest-revenue customers",
+      "candidate_sql": "SELECT customer_id, SUM(amount) AS rev FROM orders GROUP BY customer_id ORDER BY rev ASC LIMIT 10",
+      "explanation": "Wrong sort direction (ASC vs DESC) and wrong LIMIT (10 vs 5) (tracked honestly).",
+      "verifier_explanation": "Verified: SQL metrics, aggregations, filters, joins, and grain match the business question."
+    },
+    {
+      "case_id": "coinc_bad_extra_unrelated_filter_blindspot",
+      "category": "coincidental_execution_equality",
+      "mismatch_type": "false_positive",
+      "expected_semantically_valid": false,
+      "predicted_verified": true,
+      "question": "List all customers",
+      "candidate_sql": "SELECT customer_id, region FROM customers WHERE region != 'Antarctica'",
+      "explanation": "Extra fabricated filter happens to return same rows on non-Antarctica data (tracked honestly).",
+      "verifier_explanation": "Verified: SQL metrics, aggregations, filters, joins, and grain match the business question."
+    }
+  ],
+  "thresholds": {
+    "min_accuracy": 0.9,
+    "min_precision": 0.88,
+    "min_recall": 0.95,
+    "min_f1": 0.92,
+    "max_false_positive_rate": 0.15,
+    "max_false_negative_rate": 0.0
+  },
+  "threshold_violations": [],
+  "thresholds_passed": true,
+  "limitations": "Heuristic AST verification catches common structural/semantic defects without over-blocking valid SQL, but is NOT a formal mathematical proof of SQL equivalence. Known blind spots (such as missing domain-status predicates, wrong sort/limit, or fabricated extra filters) are explicitly tracked as false positives in mismatches."
+}

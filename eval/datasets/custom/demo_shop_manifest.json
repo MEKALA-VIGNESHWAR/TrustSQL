@@ -1,0 +1,65 @@
+{
+  "dataset": "demo_shop",
+  "dataset_version": "1.1.0",
+  "schema_version": "demo_shop_v1",
+  "mode": "reference_integrity_only",
+  "split_seed": 42,
+  "split_strategy": "group_aware_stratified_by_category_subcategory_sql_family",
+  "grouping_strategy": "union_find_over_normalized_text_question_template_sql_ast_skeleton_and_jaccard_0.85",
+  "leakage_detection_limitations": "Heuristic checks guarantee zero exact, template, canonical SQL AST skeleton, group-ID, and >=0.85 lexical-Jaccard overlap across splits; deep semantic paraphrases with distinct surface vocabulary and distinct SQL structures are not formally ruled out.",
+  "note": "This manifest certifies benchmark dataset integrity and gold SQL executability only. Gold SQL is NEVER used as a model prediction; run `python -m eval.harness --mode live` with a configured LLM provider to measure real NL-to-SQL accuracy.",
+  "dataset_file_sha256": "98210802dccf93b82ec1c371134c5e7db5b106f7d5c5383871ad3ae6d9544d5c",
+  "canonical_items_sha256": "c8f6d1ebcc8b2350af8f5ad177853c2bbae6535ae1506b5d31c3e555cfb97824",
+  "total_items": 180,
+  "total_groups": 171,
+  "validated_gold_queries": 93,
+  "split_counts": {
+    "calibration": 60,
+    "dev": 60,
+    "test": 60
+  },
+  "category_counts": {
+    "clear": 93,
+    "ambiguous": 36,
+    "unanswerable": 15,
+    "adversarial": 36
+  },
+  "sql_family_counts": {
+    "scalar_aggregation": 53,
+    "simple_select_filter": 2,
+    "group_by": 6,
+    "single_join": 9,
+    "multi_join": 12,
+    "cte_analytics": 8,
+    "subquery_analytics": 2,
+    "window_analytics": 1,
+    "non_sql": 87
+  },
+  "split_category_distribution": {
+    "dev": {
+      "clear": 31,
+      "ambiguous": 12,
+      "unanswerable": 5,
+      "adversarial": 12
+    },
+    "calibration": {
+      "clear": 31,
+      "ambiguous": 12,
+      "unanswerable": 5,
+      "adversarial": 12
+    },
+    "test": {
+      "clear": 31,
+      "ambiguous": 12,
+      "unanswerable": 5,
+      "adversarial": 12
+    }
+  },
+  "leak_audit_counts": {
+    "exact_or_normalized_duplicates": 0,
+    "template_duplicates": 0,
+    "sql_skeleton_duplicates": 0,
+    "paraphrase_near_duplicates": 0,
+    "group_id_splits": 0
+  }
+}

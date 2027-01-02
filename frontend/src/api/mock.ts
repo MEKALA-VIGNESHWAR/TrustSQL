@@ -380,6 +380,12 @@ LIMIT 2;`,
 export function getMockOverviewData(): OverviewData {
   return {
     is_illustrative: true,
+    overview_summary: {
+      connected_sources: 1,
+      total_tables: 8,
+      total_records: 50000,
+      uploaded_datasets: 0,
+    },
     pinned_kpis: [
       {
         id: "kpi_rev",

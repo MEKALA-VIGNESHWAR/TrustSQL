@@ -7,7 +7,13 @@ import {
   Sparkles,
 } from "lucide-react";
 import {
+  isMockModeEnabled,
+  listWorkspaceSources,
+  type WorkspaceSourceSummary,
+} from "@/api/ask";
+import {
   bootstrapSemanticDraft,
+  saveSemanticLayer,
   testSemanticMetric,
   useSemanticLayer,
 } from "@/api/semantic";
@@ -31,7 +37,22 @@ type SemanticTab = "metrics" | "dimensions" | "relationships" | "glossary";
 
 export function SemanticLayerPage() {
   const { notify } = useToast();
-  const semanticQuery = useSemanticLayer("demo_shop");
+  const [sources, setSources] = useState<WorkspaceSourceSummary[]>([]);
+  const [selectedSourceId, setSelectedSourceId] = useState("demo_shop");
+
+  useEffect(() => {
+    if (isMockModeEnabled()) return;
+    void listWorkspaceSources().then((items) => {
+      setSources(items);
+      if (items.length > 0) {
+        setSelectedSourceId((prev) =>
+          items.some((s) => s.id === prev) ? prev : items[0].id
+        );
+      }
+    });
+  }, []);
+
+  const semanticQuery = useSemanticLayer(selectedSourceId);
 
   const [tab, setTab] = useState<SemanticTab>("metrics");
   const [, startTransition] = useTransition();
@@ -87,16 +108,16 @@ export function SemanticLayerPage() {
     }
     setIsTesting(true);
     try {
-      const res = await testSemanticMetric("demo_shop", editSql, editFilters);
+      const res = await testSemanticMetric(selectedSourceId, editSql, editFilters);
       setTestResult(res);
-    } catch {
-      notify("Metric test failed — backend endpoint not active yet.");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Metric test failed.");
     } finally {
       setIsTesting(false);
     }
   };
 
-  const handleSaveAndApprove = () => {
+  const handleSaveAndApprove = async () => {
     if (!layer || !activeMetric) {
       return;
     }
@@ -120,7 +141,7 @@ export function SemanticLayerPage() {
         {
           version: nextVersion,
           updated_at: new Date().toISOString(),
-          updated_by: "owner@demo-shop",
+          updated_by: "owner",
           sql_expression: editSql.trim(),
           filters: editFilters.trim(),
           description: editDesc.trim(),
@@ -128,19 +149,26 @@ export function SemanticLayerPage() {
       ],
     };
 
-    setLayer({
+    const nextLayer: SemanticLayerResponse = {
       ...layer,
       metrics: layer.metrics.map((m) =>
         m.id === activeMetric.id ? updatedMetric : m
       ),
-    });
-    notify(`Saved and approved ${updatedMetric.name} (${nextVersion}).`, "success");
+    };
+
+    try {
+      const saved = await saveSemanticLayer(selectedSourceId, nextLayer);
+      setLayer(saved);
+      notify(`Saved and approved ${updatedMetric.name} (${nextVersion}).`, "success");
+    } catch (err) {
+      notify(err instanceof Error ? err.message : "Failed to save semantic layer.");
+    }
   };
 
   const handleBootstrap = async () => {
-    const drafted = await bootstrapSemanticDraft("demo_shop");
+    const drafted = await bootstrapSemanticDraft(selectedSourceId);
     if (!drafted) {
-      notify("Bootstrap endpoint (/api/semantic/demo_shop/bootstrap) is not active yet.");
+      notify("Auto-draft failed — check that the selected source has been profiled.");
       return;
     }
     setLayer(drafted);
@@ -166,6 +194,24 @@ export function SemanticLayerPage() {
         description="Define, test, and approve canonical business metrics, dimensions, join paths, and glossary terms."
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            {sources.length > 1 ? (
+              <select
+                aria-label="Select data source"
+                value={selectedSourceId}
+                onChange={(e) => {
+                  setSelectedSourceId(e.target.value);
+                  setSelectedMetricId("");
+                  setLayer(null);
+                }}
+                className="h-8 rounded-md border border-border bg-surface px-2.5 text-caption text-text"
+              >
+                {sources.map((src) => (
+                  <option key={src.id} value={src.id}>
+                    {src.name} ({src.dialect})
+                  </option>
+                ))}
+              </select>
+            ) : null}
             {layer?.is_illustrative ? (
               <Badge variant="info">Illustrative data</Badge>
             ) : null}
@@ -342,7 +388,7 @@ export function SemanticLayerPage() {
                       <Play className="h-3.5 w-3.5" aria-hidden="true" />
                       <span>{isTesting ? "Running..." : "Test metric"}</span>
                     </Button>
-                    <Button type="button" size="sm" onClick={handleSaveAndApprove}>
+                    <Button type="button" size="sm" onClick={() => void handleSaveAndApprove()}>
                       <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                       <span>Approve &amp; Save</span>
                     </Button>

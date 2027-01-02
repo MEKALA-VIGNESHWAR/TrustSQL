@@ -48,9 +48,7 @@ services:
           memory: 512M
 
   migrate:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    image: trustsql-backend:prod
     env_file:
       - .env.production
     command: ["alembic", "upgrade", "head"]
@@ -60,6 +58,7 @@ services:
     restart: "no"
 
   backend:
+    image: trustsql-backend:prod
     build:
       context: ./backend
       dockerfile: Dockerfile
@@ -84,6 +83,20 @@ services:
           cpus: "2.0"
           memory: 2G
 
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 256M
+
   caddy:
     image: caddy:2.8.4-alpine
     restart: unless-stopped
@@ -95,8 +108,8 @@ services:
       - caddy_data:/data
       - caddy_config:/config
     depends_on:
-      backend:
-        condition: service_healthy
+      frontend:
+        condition: service_started
     deploy:
       resources:
         limits:

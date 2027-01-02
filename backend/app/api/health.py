@@ -7,9 +7,36 @@ from fastapi.responses import JSONResponse
 
 from app.config import Settings, get_settings
 from app.db.session import check_db_reachable, check_vector_store_ready
-from app.schemas.health import HealthResponse, ReadinessChecks, ReadyResponse
+from app.schemas.health import (
+    HealthResponse,
+    ReadinessChecks,
+    ReadyResponse,
+    RuntimeSettingsResponse,
+)
 
 router = APIRouter(tags=["health"])
+
+
+@router.get("/runtime", response_model=RuntimeSettingsResponse)
+def get_runtime_settings(
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> RuntimeSettingsResponse:
+    """Return non-secret runtime execution limits and feature flags."""
+    return RuntimeSettingsResponse(
+        app_env=settings.app_env,
+        auth_enabled=settings.auth_enabled,
+        llm_provider=settings.llm_provider,
+        llm_model=settings.llm_model,
+        llm_model_fast=settings.llm_model_fast,
+        num_candidates=settings.num_candidates,
+        query_timeout_s=settings.query_timeout_s,
+        row_limit=settings.row_limit,
+        confidence_abstain=settings.confidence_abstain,
+        send_sample_values=settings.send_sample_values,
+        insights_enabled=settings.insights_enabled,
+        daily_question_quota=settings.daily_question_quota,
+        daily_llm_budget_usd=settings.daily_llm_budget_usd,
+    )
 
 
 @router.get("/health", response_model=HealthResponse)

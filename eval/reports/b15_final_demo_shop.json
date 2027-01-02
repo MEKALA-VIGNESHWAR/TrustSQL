@@ -1,5 +1,11 @@
 {
   "dataset": "demo_shop",
+  "provenance": {
+    "artifact_type": "historical_reference_only",
+    "is_live_llm_evaluation": false,
+    "is_real_pipeline": false,
+    "warning": "Historical Milestone B15 offline reference self-check artifact. Preserved for historical provenance only; do NOT cite as live NL-to-SQL model generation accuracy."
+  },
   "summary": {
     "total": 110,
     "execution_accuracy": 1.0,

@@ -13,15 +13,17 @@ AskStatus = Literal[
     "error",
 ]
 ConfidenceLabel = Literal["high", "medium", "low"]
+ConfidenceMode = Literal["calibrated_model", "heuristic_fallback", "unavailable"]
 ChartHint = Literal["kpi", "line", "bar", "table"]
 
 
 class AskRequest(BaseModel):
-    """Request payload for POST /api/ask."""
+    """Request payload for POST /api/ask and POST /api/ask/jobs."""
 
     workspace_id: str = Field(..., min_length=1)
     connection_id: str = Field(..., min_length=1)
     question: str = Field(..., min_length=1, max_length=2000)
+    parent_query_id: str | None = Field(default=None, max_length=64)
 
 
 class AskClarifyRequest(BaseModel):
@@ -44,10 +46,11 @@ class AskAnswerData(BaseModel):
 
 
 class AskConfidence(BaseModel):
-    """Calibrated confidence score and tier label."""
+    """Confidence score, tier label, and provenance mode (calibrated_model vs heuristic_fallback)."""
 
     score: float = Field(..., ge=0.0, le=1.0)
     label: ConfidenceLabel
+    mode: ConfidenceMode = "heuristic_fallback"
 
 
 class ConfidenceFactor(BaseModel):
@@ -76,11 +79,12 @@ class AskClarification(BaseModel):
 
 
 class AskTiming(BaseModel):
-    """Latency, token, and cost accounting for a query."""
+    """Latency, token, cost, and stage-level timing accounting for a query."""
 
     latency_ms: float
     tokens: int
     cost_usd: float
+    stage_timings_ms: dict[str, float] = Field(default_factory=dict)
 
 
 class AskResponse(BaseModel):
@@ -103,6 +107,7 @@ class AskResponse(BaseModel):
     chart_hint: ChartHint = "table"
     lineage: dict[str, Any] | None = None
     reproducibility: dict[str, str] | None = None
+    semantic_verification: dict[str, Any] | None = None
     current_stage: str | None = None
     blocked_reason_class: str | None = None
     error_code: str | None = None

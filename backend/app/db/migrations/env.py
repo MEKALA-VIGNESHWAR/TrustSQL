@@ -12,7 +12,9 @@ from app.db.base import Base
 config = context.config
 
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    # Do not disable pre-existing application loggers (matters when migrations
+    # run inside a long-lived process, e.g. tests calling alembic upgrade).
+    fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
 

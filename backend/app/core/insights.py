@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Literal
+from typing import Any
 
 from sqlalchemy.orm import Session
 
 from app.core.executor import execute_validated_query
-from app.core.validator import validate_sql
+from app.core.validator import SQLDialect, default_schema_for_dialect, validate_sql
 from app.db.adapters.base import DataAdapter
 from app.db.models import InsightRecord, SchemaMetadata
 from app.schemas.schema import TableProfile
@@ -24,7 +24,7 @@ def _pick_columns(
 ) -> tuple[str, str | None, str | None, str | None, dict[str, set[str]]]:
     """Select candidate (table, date_col, numeric_col, category_col, allowed_schema)."""
     allowed_schema: dict[str, set[str]] = {
-        t.name.lower(): {c.name.lower() for c in t.columns} for t in tables
+        t.name: {c.name for c in t.columns} for t in tables
     }
     for tbl in tables:
         date_col: str | None = None
@@ -66,22 +66,33 @@ def generate_deterministic_insights(
     if not table_name or not num_col:
         return []
 
-    dialect: Literal["postgresql", "sqlite"] = adapter.get_dialect()
+    dialect: SQLDialect = adapter.get_dialect()
+    default_schema = (
+        tables[0].schema_name
+        if tables and tables[0].schema_name
+        else default_schema_for_dialect(dialect)
+    )
     qt = _quote_ident(table_name)
     qn = _quote_ident(num_col)
     created: list[InsightRecord] = []
 
     if date_col:
         qd = _quote_ident(date_col)
-        if dialect == "postgresql":
+        if dialect in ("postgresql", "duckdb"):
             period_expr = f"DATE_TRUNC('month', {qd})"
         else:
             period_expr = f"SUBSTR(CAST({qd} AS TEXT), 1, 7)"
         pop_sql = (
-            f"SELECT {period_expr} AS period, SUM({qn}) AS total_val "
+            f"SELECT {period_expr} AS period, SUM({qn}) AS total_val "  # nosec B608 — quoted schema identifiers + validated via validate_sql
             f"FROM {qt} WHERE {qd} IS NOT NULL GROUP BY period ORDER BY period DESC LIMIT 2"
         )
-        vr, vq = validate_sql(pop_sql, dialect=dialect, allowed_schema=allowed_schema, adapter=adapter)
+        vr, vq = validate_sql(
+            pop_sql,
+            dialect=dialect,
+            allowed_schema=allowed_schema,
+            default_schema=default_schema,
+            adapter=adapter,
+        )
         if vr.valid and vq is not None:
             out = execute_validated_query(adapter, vq, row_limit=2)
             rows = out.result.rows
@@ -104,11 +115,15 @@ def generate_deterministic_insights(
     if cat_col:
         qc = _quote_ident(cat_col)
         conc_sql = (
-            f"SELECT {qc} AS category, SUM({qn}) AS total_val "
+            f"SELECT {qc} AS category, SUM({qn}) AS total_val "  # nosec B608 — quoted schema identifiers + validated via validate_sql
             f"FROM {qt} WHERE {qc} IS NOT NULL GROUP BY {qc} ORDER BY total_val DESC LIMIT 10"
         )
         vr2, vq2 = validate_sql(
-            conc_sql, dialect=dialect, allowed_schema=allowed_schema, adapter=adapter
+            conc_sql,
+            dialect=dialect,
+            allowed_schema=allowed_schema,
+            default_schema=default_schema,
+            adapter=adapter,
         )
         if vr2.valid and vq2 is not None:
             out2 = execute_validated_query(adapter, vq2, row_limit=10)

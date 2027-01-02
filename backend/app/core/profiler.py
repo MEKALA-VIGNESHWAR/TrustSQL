@@ -1,5 +1,6 @@
 """Schema discovery, column profiling, relationship inference, and diff detection."""
 
+import re
 from typing import Any, Literal
 
 from app.db.adapters.base import DataAdapter, TableInfo, compute_schema_hash
@@ -11,6 +12,55 @@ from app.schemas.schema import (
 )
 
 _NUMERIC_HINTS = ("int", "num", "dec", "float", "real", "double", "money")
+
+
+_DATE_SAMPLE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})")
+_IDENTIFIER_SUFFIXES = ("_id", "_code", "_key", "_no", "_number")
+
+
+def is_identifier_name(column_name: str) -> bool:
+    """Return True when a column name looks like a key/code identifier."""
+    lowered = column_name.strip().lower()
+    return lowered == "id" or lowered.endswith(_IDENTIFIER_SUFFIXES)
+
+
+def classify_column(
+    *,
+    name: str,
+    data_type: str,
+    is_primary_key: bool,
+    null_pct: float,
+    unique_pct: float,
+    sample_values: list[str],
+) -> tuple[Literal["measure", "dimension", "date", "identifier", "text"], bool]:
+    """Classify a profiled column (measure/dimension/date/identifier/text).
+
+    Returns (role, pk_candidate). Heuristics use declared type, name shape,
+    uniqueness/null stats, and sample values — no domain assumptions.
+    """
+    lowered = name.strip().lower()
+    dtype = data_type.lower()
+    date_like_samples = sum(1 for s in sample_values if _DATE_SAMPLE_RE.match(s.strip()))
+    looks_date = (
+        any(h in dtype for h in ("date", "time"))
+        or any(h in lowered for h in ("_dt", "_date", "date_", "timestamp"))
+        or (sample_values and date_like_samples >= max(1, len(sample_values) // 2))
+    )
+    identifier_name = is_identifier_name(name)
+    pk_candidate = bool(is_primary_key) or (
+        unique_pct >= 99.9 and null_pct == 0.0 and identifier_name
+    )
+    if looks_date and not pk_candidate:
+        return "date", pk_candidate
+    if is_primary_key or pk_candidate or (identifier_name and unique_pct >= 90.0):
+        return "identifier", pk_candidate
+    if any(h in dtype for h in _NUMERIC_HINTS):
+        return "measure", pk_candidate
+    if "bool" in dtype:
+        return "dimension", pk_candidate
+    if unique_pct < 80.0:
+        return "dimension", pk_candidate
+    return "text", pk_candidate
 
 
 def _quote_ident(identifier: str) -> str:
@@ -29,7 +79,7 @@ def _fetch_distinct_values(
     q_table = _quote_ident(table_name)
     q_col = _quote_ident(col_name)
     res = adapter.execute_readonly(
-        f"SELECT DISTINCT {q_col} AS val FROM {q_table} "
+        f"SELECT DISTINCT {q_col} AS val FROM {q_table} "  # nosec B608 — quoted identifiers from adapter.get_schema()
         f"WHERE {q_col} IS NOT NULL LIMIT {limit}",
         max_rows=limit,
     )
@@ -50,7 +100,7 @@ def _profile_column(
     q_table = _quote_ident(table_name)
     q_col = _quote_ident(col_name)
     stats = adapter.execute_readonly(
-        f"SELECT COUNT(*) AS total_cnt, "
+        f"SELECT COUNT(*) AS total_cnt, "  # nosec B608 — quoted identifiers from adapter.get_schema()
         f"COUNT({q_col}) AS non_null_cnt, "
         f"COUNT(DISTINCT {q_col}) AS distinct_cnt "
         f"FROM {q_table}",
@@ -74,7 +124,7 @@ def _profile_column(
     samples: list[str] = []
     if include_samples and non_null_cnt > 0:
         sample_res = adapter.execute_readonly(
-            f"SELECT DISTINCT {q_col} AS val FROM {q_table} "
+            f"SELECT DISTINCT {q_col} AS val FROM {q_table} "  # nosec B608 — quoted identifiers from adapter.get_schema()
             f"WHERE {q_col} IS NOT NULL LIMIT {sample_limit}",
             max_rows=sample_limit,
         )
@@ -82,6 +132,14 @@ def _profile_column(
             str(r["val"])[:80] for r in sample_res.rows if r.get("val") is not None
         ]
 
+    role, pk_candidate = classify_column(
+        name=col_name,
+        data_type=data_type,
+        is_primary_key=is_primary_key,
+        null_pct=null_pct,
+        unique_pct=unique_pct,
+        sample_values=samples,
+    )
     return ColumnProfile(
         name=col_name,
         data_type=data_type,
@@ -90,7 +148,32 @@ def _profile_column(
         null_pct=null_pct,
         unique_pct=unique_pct,
         sample_values=samples,
+        display_name=col_name,
+        column_role=role,
+        pk_candidate=pk_candidate,
     )
+
+
+def _data_type_family(data_type: str) -> str:
+    """Classify SQL data types into broad join-compatibility families."""
+    dt = data_type.lower()
+    if any(k in dt for k in ("int", "num", "dec", "float", "real", "double")):
+        return "numeric"
+    if "bool" in dt:
+        return "boolean"
+    if "date" in dt or "time" in dt:
+        return "date"
+    return "string"
+
+
+def _singular_stem(table_name: str) -> str:
+    """Normalize plural table names ('customers', 'categories') to singular stem."""
+    lower = table_name.strip().lower()
+    if lower.endswith("ies") and len(lower) > 4:
+        return lower[:-3] + "y"
+    if lower.endswith("s") and len(lower) > 2:
+        return lower[:-1]
+    return lower
 
 
 def infer_relationships(
@@ -98,35 +181,72 @@ def infer_relationships(
     tables: list[TableInfo],
     enforced_rels: list[RelationshipProfile],
 ) -> list[RelationshipProfile]:
-    """Infer candidate joins via column-name match and value overlap (origin='inferred')."""
+    """Infer candidate joins via naming, data types, uniqueness, null%, and value overlap."""
     enforced_pairs = {
         (r.from_table, r.from_column, r.to_table, r.to_column) for r in enforced_rels
     }
-    pk_targets: list[tuple[str, str]] = []
+    pk_targets: list[tuple[str, str, str]] = []
     for tbl in tables:
         for col in tbl.columns:
-            if col.is_primary_key:
-                pk_targets.append((tbl.name, col.name))
+            if col.is_primary_key or is_identifier_name(col.name):
+                pk_targets.append((tbl.name, col.name, _data_type_family(col.data_type)))
 
     inferred: list[RelationshipProfile] = []
     pk_cache: dict[tuple[str, str], set[str]] = {}
+    unique_cache: dict[tuple[str, str], tuple[bool, float]] = {}
+
+    def _target_unique_and_null_pct(table_name: str, col_name: str) -> tuple[bool, float]:
+        """Return (is_unique_over_non_null, null_pct) for candidate target key."""
+        key = (table_name, col_name)
+        if key not in unique_cache:
+            q_table = _quote_ident(table_name)
+            q_col = _quote_ident(col_name)
+            res = adapter.execute_readonly(
+                f"SELECT COUNT(*) AS tot, COUNT({q_col}) AS nn, COUNT(DISTINCT {q_col}) AS dc FROM {q_table}",  # nosec B608 — quoted schema identifiers
+                max_rows=1,
+            )
+            row = res.rows[0] if res.rows else {}
+            tot = int(row.get("tot") or 0)
+            nn = int(row.get("nn") or 0)
+            dc = int(row.get("dc") or 0)
+            null_pct = ((tot - nn) / tot * 100.0) if tot > 0 else 100.0
+            unique_cache[key] = (nn > 0 and dc == nn, null_pct)
+        return unique_cache[key]
 
     for tbl in tables:
         for col in tbl.columns:
             if col.is_primary_key:
                 continue
             col_lower = col.name.lower()
-            for target_tbl, target_col in pk_targets:
+            src_family = _data_type_family(col.data_type)
+            if src_family not in ("numeric", "string"):
+                continue
+
+            for target_tbl, target_col, dst_family in pk_targets:
                 if target_tbl == tbl.name:
+                    continue
+                if src_family != dst_family:
                     continue
                 if (tbl.name, col.name, target_tbl, target_col) in enforced_pairs:
                     continue
+
                 target_lower = target_col.lower()
-                name_match = col_lower == target_lower or (
-                    col_lower.endswith("_id")
-                    and target_tbl.lower().startswith(col_lower[:-3])
+                target_stem = _singular_stem(target_tbl)
+                name_match = (
+                    col_lower == target_lower
+                    or (
+                        col_lower.endswith("_id")
+                        and (
+                            target_tbl.lower().startswith(col_lower[:-3])
+                            or (target_lower == "id" and col_lower[:-3] == target_stem)
+                        )
+                    )
                 )
                 if not name_match:
+                    continue
+
+                is_uniq, target_null_pct = _target_unique_and_null_pct(target_tbl, target_col)
+                if not is_uniq or target_null_pct > 5.0:
                     continue
 
                 src_vals = _fetch_distinct_values(adapter, tbl.name, col.name)
@@ -141,7 +261,7 @@ def infer_relationships(
                     continue
 
                 overlap = len(src_vals & dst_vals) / len(src_vals)
-                if overlap >= 0.5:
+                if overlap >= 0.85:
                     inferred.append(
                         RelationshipProfile(
                             from_table=tbl.name,
@@ -218,7 +338,7 @@ def profile_source(
     table_profiles: list[TableProfile] = []
     for tbl in raw_tables:
         q_table = _quote_ident(tbl.name)
-        cnt_res = adapter.execute_readonly(f"SELECT COUNT(*) AS cnt FROM {q_table}", max_rows=1)
+        cnt_res = adapter.execute_readonly(f"SELECT COUNT(*) AS cnt FROM {q_table}", max_rows=1)  # nosec B608 — quoted schema table
         row_count = int(cnt_res.rows[0]["cnt"]) if cnt_res.rows else 0
         col_profiles = [
             _profile_column(
@@ -255,6 +375,9 @@ def profile_source(
     inferred_rels = infer_relationships(adapter, raw_tables, enforced_rels)
     all_rels = enforced_rels + inferred_rels
     drafts = build_entity_drafts(table_profiles, all_rels)
+    roles_by_table = {d.table_name: d.role for d in drafts}
+    for table in table_profiles:
+        table.table_role = roles_by_table.get(table.name, "dimension")
     changed, affected = detect_schema_changes(
         previous_hash,
         schema_hash,

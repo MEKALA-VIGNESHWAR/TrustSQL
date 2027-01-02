@@ -109,3 +109,12 @@ class UsageResponse(BaseModel):
     daily_llm_budget_usd: float
     quota_remaining: int
     budget_remaining_usd: float
+
+
+class OverviewSummaryResponse(BaseModel):
+    """Aggregated workspace overview counts from real backend data."""
+
+    connected_sources: int
+    total_tables: int
+    total_records: int
+    uploaded_datasets: int

@@ -46,39 +46,92 @@ export function EvaluationPage() {
     }
   };
 
+  const provenanceBadge = (() => {
+    if (mockMode) {
+      return { label: "Illustrative data", variant: "info" as const };
+    }
+    if (!activeRun) {
+      return null;
+    }
+    if (activeRun.is_live_provider) {
+      return {
+        label: `Live Pipeline (${activeRun.provider ?? "LLM"})`,
+        variant: "success" as const,
+      };
+    }
+    if (
+      activeRun.evaluation_mode === "deterministic_fake_integration_test" ||
+      activeRun.evaluation_mode === "real_pipeline"
+    ) {
+      return {
+        label: "FakeLLM Integration Test",
+        variant: "warning" as const,
+      };
+    }
+    if (activeRun.evaluation_mode) {
+      return {
+        label: `Offline Check (${activeRun.evaluation_mode})`,
+        variant: "warning" as const,
+      };
+    }
+    return null;
+  })();
+
   const metrics = [
     {
       label: "Execution Accuracy",
-      value: activeRun
-        ? formatPercent(activeRun.execution_accuracy)
-        : "—",
-      target: "+10 pts vs baseline",
+      value: !activeRun
+        ? "—"
+        : activeRun.execution_accuracy === null
+          ? "Unavailable"
+          : formatPercent(activeRun.execution_accuracy),
+      target: "SQL-answerable items only",
     },
     {
       label: "Confident-Wrong Rate",
-      value: activeRun
-        ? formatPercent(activeRun.confident_wrong_rate, { maximumFractionDigits: 1 })
-        : "—",
+      value: !activeRun
+        ? "—"
+        : activeRun.confident_wrong_rate === null
+          ? "Unavailable"
+          : formatPercent(activeRun.confident_wrong_rate, {
+              maximumFractionDigits: 1,
+            }),
       target: "< 5%",
     },
     {
       label: "Expected Calibration Error",
-      value: activeRun ? activeRun.ece.toFixed(3) : "—",
+      value: !activeRun
+        ? "—"
+        : activeRun.ece === null
+          ? "Unavailable"
+          : activeRun.ece.toFixed(3),
       target: "< 0.10",
     },
     {
       label: "Brier Score",
-      value: activeRun ? activeRun.brier_score.toFixed(3) : "—",
+      value: !activeRun
+        ? "—"
+        : activeRun.brier_score === null
+          ? "Unavailable"
+          : activeRun.brier_score.toFixed(3),
       target: "Lower is better",
     },
     {
       label: "Abstention Rate",
-      value: activeRun ? formatPercent(activeRun.abstain_rate) : "—",
+      value: !activeRun
+        ? "—"
+        : activeRun.abstain_rate === null
+          ? "Unavailable"
+          : formatPercent(activeRun.abstain_rate),
       target: "Tracked per dataset",
     },
     {
       label: "Median Latency",
-      value: activeRun ? formatDurationMs(activeRun.median_latency_ms) : "—",
+      value: !activeRun
+        ? "—"
+        : activeRun.median_latency_ms === null
+          ? "Unavailable"
+          : formatDurationMs(activeRun.median_latency_ms),
       target: "< 6 s",
     },
   ];
@@ -90,7 +143,11 @@ export function EvaluationPage() {
         description="Track execution accuracy, confidence calibration, abstention, and ablation runs across datasets."
         actions={
           <div className="flex flex-wrap items-center gap-2">
-            {mockMode ? <Badge variant="info">Illustrative data</Badge> : null}
+            {provenanceBadge ? (
+              <Badge variant={provenanceBadge.variant}>
+                {provenanceBadge.label}
+              </Badge>
+            ) : null}
             <select
               aria-label="Evaluation dataset"
               value={dataset}

@@ -9,6 +9,7 @@ import {
 } from "lucide-react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { ConnectionStatus } from "@/components/ConnectionStatus";
+import { MegaMenuNav } from "@/components/MegaMenuNav";
 import { Button } from "@/components/ui/button";
 import {
   DropdownMenu,
@@ -44,12 +45,14 @@ export function AppHeader({
   const currentRoute = getRouteForPath(pathname);
 
   return (
-    <header className="sticky top-0 z-20 flex h-[56px] items-center justify-between gap-3 border-b border-border bg-surface px-4 sm:px-6">
-      {/* Left: page title + workspace/source switcher */}
+    <header className="sticky top-0 z-20 flex h-[56px] items-center justify-between gap-3 border-b border-border bg-[var(--bg-sidebar,var(--surface))] px-4 sm:px-6">
+      {/* Left: page title + Lightdash-style mega menu + source switcher */}
       <div className="flex min-w-0 items-center gap-3">
-        <span className="truncate text-lead font-semibold text-text">
+        <span className="truncate text-lead font-semibold text-text lg:hidden">
           {currentRoute.label}
         </span>
+
+        <MegaMenuNav isAdmin={isAdmin} />
 
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
