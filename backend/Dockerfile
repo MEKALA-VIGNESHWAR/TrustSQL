@@ -13,8 +13,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 COPY requirements.txt .
 RUN python -m venv /opt/venv \
     && /opt/venv/bin/pip install --upgrade pip \
-    && /opt/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu || true \
-    && /opt/venv/bin/pip install -r requirements.txt
+    && /opt/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch \
+    && /opt/venv/bin/pip install --extra-index-url https://download.pytorch.org/whl/cpu -r requirements.txt
 
 # Pre-download embedding model at build time so runtime needs no internet access
 ENV HF_HOME=/opt/hf_cache
