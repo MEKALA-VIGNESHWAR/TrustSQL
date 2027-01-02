@@ -475,6 +475,7 @@ def test_eval_api_background_job_and_isolation(tmp_path: Path) -> None:
     """POST /api/eval/run runs a persisted background job and enforces workspace ownership."""
     app_db = tmp_path / "eval_app.db"
     settings = Settings(
+        _env_file=None,
         app_env="test",
         app_db_url=f"sqlite+pysqlite:///{app_db}",
         auth_enabled=True,

@@ -7,12 +7,19 @@ from urllib.parse import urlparse, urlunparse
 
 import psycopg
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from app.core.validator import validate_sql
 from app.db.adapters.postgres import PostgresAdapter
 
 _PG_APP_URL = os.getenv("APP_DB_URL", "")
 _HAS_POSTGRES = _PG_APP_URL.startswith("postgresql")
+
+# PostgreSQL SQLSTATE codes:
+#   25006 = read_only_sql_transaction
+#   42501 = insufficient_privilege
+SQLSTATE_READ_ONLY_TRANSACTION = "25006"
+SQLSTATE_INSUFFICIENT_PRIVILEGE = "42501"
 
 
 def _to_psycopg_dsn(sqlalchemy_url: str) -> str:
@@ -28,6 +35,15 @@ def _replace_credentials(dsn: str, username: str, password: str) -> str:
         host_port = f"{host_port}:{parsed.port}"
     netloc = f"{username}:{password}@{host_port}"
     return urlunparse(parsed._replace(netloc=netloc))
+
+
+def extract_pg_sqlstate(exc: DBAPIError) -> str | None:
+    """Extract the underlying PostgreSQL SQLSTATE from a SQLAlchemy DBAPIError."""
+    orig = exc.orig
+    if orig is None:
+        return None
+    sqlstate = getattr(orig, "sqlstate", None) or getattr(orig, "pgcode", None)
+    return str(sqlstate) if sqlstate is not None else None
 
 
 @pytest.mark.skipif(
@@ -115,15 +131,41 @@ def test_postgres_adversarial_readonly_role_and_engine_isolation() -> None:
             )
             assert vr_bad.valid is False and vq_bad is None
 
-        # Engine-level defense in depth (even if validator were bypassed!)
-        with pytest.raises(psycopg.Error):
+        # 4. Engine-level defense in depth (even if AST validator were bypassed):
+        #    SQLAlchemy wraps psycopg errors in DBAPIError; verify underlying SQLSTATE is 25006 / 42501.
+        with pytest.raises(DBAPIError) as cte_exc:
             ro_adapter.execute_readonly(
                 "WITH d AS (DELETE FROM ci_public_sec.orders RETURNING *) SELECT * FROM d"
             )
-        with pytest.raises(psycopg.Error):
+        assert isinstance(cte_exc.value.orig, psycopg.Error)
+        assert extract_pg_sqlstate(cte_exc.value) == SQLSTATE_READ_ONLY_TRANSACTION
+
+        with pytest.raises(DBAPIError) as priv_exc:
             ro_adapter.execute_readonly("SELECT * FROM ci_private_sec.secrets")
-        with pytest.raises(psycopg.Error):
+        assert isinstance(priv_exc.value.orig, psycopg.Error)
+        assert extract_pg_sqlstate(priv_exc.value) == SQLSTATE_INSUFFICIENT_PRIVILEGE
+
+        with pytest.raises(DBAPIError) as ins_exc:
             ro_adapter.execute_readonly("INSERT INTO ci_public_sec.orders VALUES (99, 1.0)")
+        assert isinstance(ins_exc.value.orig, psycopg.Error)
+        assert extract_pg_sqlstate(ins_exc.value) == SQLSTATE_READ_ONLY_TRANSACTION
+
+        # 5. Confirm zero database mutation occurred and subsequent legitimate reads still succeed
+        post_check = ro_adapter.execute_readonly(
+            "SELECT COUNT(*) AS row_count, SUM(amount) AS total_amount FROM ci_public_sec.orders"
+        )
+        assert int(post_check.rows[0]["row_count"]) == 2
+        assert float(post_check.rows[0]["total_amount"]) == 350.0
+
+        # 6. Confirm restricted role remains read-only after failed write attempts
+        assert ro_adapter.test().is_readonly is True
+
+        # 7. Confirm privileged admin connection is unaffected by restricted role session settings
+        with psycopg.connect(admin_dsn, autocommit=True) as verify_conn, verify_conn.cursor() as vcur:
+            vcur.execute("SELECT secret_val FROM ci_private_sec.secrets WHERE id = 1")
+            assert vcur.fetchone() == ("top-secret",)
+            vcur.execute("SELECT COUNT(*) FROM ci_public_sec.orders")
+            assert vcur.fetchone() == (2,)
     finally:
         ro_adapter.close()
         with psycopg.connect(admin_dsn, autocommit=True) as conn, conn.cursor() as cur:
@@ -132,8 +174,8 @@ def test_postgres_adversarial_readonly_role_and_engine_isolation() -> None:
             cur.execute(f"DROP ROLE IF EXISTS {ro_user}")
 
 
-def test_postgres_adapter_signature_and_privilege_evaluator_contract() -> None:
-    """Verify PostgresAdapter constructor parameters and ReadOnlyCheckResult contract offline."""
+def test_postgres_adapter_signature_and_sqlstate_extraction_contract() -> None:
+    """Verify PostgresAdapter constructor, ReadOnlyCheckResult, and DBAPIError SQLSTATE extraction offline."""
     from app.db.adapters.base import DataAdapter, ReadOnlyCheckResult
     from app.db.adapters.postgres import evaluate_postgres_privileges
 
@@ -164,3 +206,23 @@ def test_postgres_adapter_signature_and_privilege_evaluator_contract() -> None:
     )
     assert isinstance(ro_res, ReadOnlyCheckResult)
     assert ro_res.is_readonly is True
+
+    # Verify DBAPIError -> underlying psycopg SQLSTATE extraction for 25006 and 42501
+    class _FakePgError(Exception):
+        def __init__(self, sqlstate: str) -> None:
+            super().__init__(f"PG error {sqlstate}")
+            self.sqlstate = sqlstate
+
+    wrapped_ro = DBAPIError(
+        statement="INSERT INTO orders VALUES (99, 1.0)",
+        params={},
+        orig=_FakePgError(SQLSTATE_READ_ONLY_TRANSACTION),
+    )
+    assert extract_pg_sqlstate(wrapped_ro) == "25006"
+
+    wrapped_priv = DBAPIError(
+        statement="SELECT * FROM private.secrets",
+        params={},
+        orig=_FakePgError(SQLSTATE_INSUFFICIENT_PRIVILEGE),
+    )
+    assert extract_pg_sqlstate(wrapped_priv) == "42501"

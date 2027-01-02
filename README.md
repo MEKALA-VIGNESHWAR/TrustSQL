@@ -125,13 +125,17 @@ docker compose up --build -d
 ### Option B: Manual Local Development
 
 #### 1. Backend & Database Setup
+
+**Windows (PowerShell):**
 ```powershell
 cd backend
 python -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-# Apply all Alembic migrations (0001 through 0013):
+# Database migrations (Alembic):
 .\.venv\Scripts\alembic.exe upgrade head
+.\.venv\Scripts\alembic.exe current
+.\.venv\Scripts\alembic.exe history
 
 # (Optional) Seed the demo_shop target database:
 .\.venv\Scripts\python.exe ..\data\demo_shop\seed.py
@@ -139,7 +143,24 @@ python -m venv .venv
 # Start FastAPI dev server:
 .\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ```
-*(On Linux/macOS, replace `.\.venv\Scripts\...` with `.venv/bin/...`.)*
+
+**Linux / macOS:**
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+
+# Database migrations (Alembic):
+.venv/bin/alembic upgrade head
+.venv/bin/alembic current
+.venv/bin/alembic history
+
+# (Optional) Seed the demo_shop target database:
+.venv/bin/python ../data/demo_shop/seed.py
+
+# Start FastAPI dev server:
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
 
 #### 2. Frontend Dev Server
 ```bash
@@ -160,8 +181,9 @@ Open `http://localhost:5173`.
 | `TARGET_DB_URL` / `SERVER_SOURCES_JSON` | Operator-configured target databases (`postgresql`, `sqlite`, `duckdb`, `mysql`) | `[]` |
 | `AUTH_ENABLED` / `JWT_SECRET` | Enable JWT auth (`true` mandatory in production) and 32+ byte signing secret | `true` |
 | `ENCRYPTION_KEY` | Fernet key encrypting stored data source DSNs at rest | Required in prod |
-| `LLM_PROVIDER` / `LLM_API_KEY` | `anthropic` (with `LLM_API_KEY`) or `ollama` (with `OLLAMA_URL`) | `anthropic` |
+| `LLM_PROVIDER` / `LLM_API_KEY` | `anthropic`, `openai` (`OPENAI_API_KEY`), `gemini` (`GEMINI_API_KEY`), or `ollama` (`OLLAMA_URL`) | `anthropic` |
 | `LLM_MODEL` / `LLM_MODEL_FAST` | Primary SQL generator and fast plain-English explainer models | `claude-sonnet-5-5` / `claude-haiku-5-5` |
+| `PII_MASKING_ENABLED` / `SEND_SAMPLE_VALUES` | Mask sensitive columns before response/LLM explainer; control sample-value sharing | `true` / `true` |
 | `QUERY_TIMEOUT_S` / `ROW_LIMIT` | Per-query execution timeout (seconds) and maximum returned rows | `10` / `1000` |
 | `CONFIDENCE_ABSTAIN` | Minimum calibrated confidence threshold required to answer | `0.35` |
 | `MAX_UPLOAD_MB` / `MAX_ZIP_UNCOMPRESSED_MB` | Single upload size cap and multi-file ZIP uncompressed limit | `25` / `100` |
@@ -222,7 +244,8 @@ TrustSQL separates **dataset reference integrity**, **deterministic pipeline int
 - **Isolated Metric Denominators & Audit Evidence (`eval/metrics.py`, `eval/harness.py`)**: `execution_accuracy` is computed strictly over SQL-answerable (`clear`) items (`numerator / denominator` with 95% bootstrap CIs) and never mixes clarification, abstention, or adversarial blocks. Zero-denominator metrics return `null` (`Unavailable`). Every report records full provenance (`git_commit`, `dataset_sha256`, `split`, `provider`, `model`, `prompt_version`, `pipeline_config`, `is_live_llm_evaluation`, `artifact_type`) with 1:1 JSON/CSV row parity.
 - **Controlled `A–F` Ablations & Split-Isolated Calibration**: Configs `A`–`F` toggle real pipeline stages (`enable_retrieval`, `enable_semantic_layer`, `enable_validation_repair`, `enable_multi_candidate`, `enable_confidence_abstain`) while keeping mandatory SQLGlot AST safety and read-only execution active in all configs. `backend/scripts/train_confidence.py` hard-rejects `test`-split records during confidence calibration.
 - **Live vs. Historical Artifacts**: Committed files in `eval/reports/milestone2_benchmark_demo_shop.*` are explicitly tagged `"artifact_type": "historical_reference_only"` (`"is_live_llm_evaluation": false`). Run `python -m eval.harness --mode live --dataset demo_shop --split test --config F` with a configured provider (`LLM_PROVIDER=anthropic|gemini|openai|ollama`) to generate a live model evaluation report.
-- **Heuristic Semantic Verification Scope**: `backend/app/core/semantic_verifier.py` performs deterministic AST-based **heuristic** checks (validated on a 38-case labelled benchmark in `backend/tests/test_semantic_verifier_benchmark.py`) — catching metric/aggregation mismatches, missing date filters, ungrouped projections, 1-to-many join fan-out, and `= NULL` bugs without claiming formal mathematical equivalence.
+- **Centralized Dataset Registry & Per-Case DB Routing (`eval/registry.py`)**: Both CLI (`python -m eval.harness --dataset ...`) and API (`POST /api/eval/run`) share the same registry (`demo_shop` bundled; `bird_dev` and `spider_dev` supported when external files are provided) and route each case to its own SQLite database—failing explicitly on unknown datasets, invalid splits, or missing databases with zero silent fallback to `demo_shop`.
+- **Heuristic Semantic Verification Scope**: `backend/app/core/semantic_verifier.py` performs deterministic AST-based **heuristic** checks (measured on a 54-case independently labelled benchmark in `backend/tests/test_semantic_verifier_benchmark.py`) — catching metric/aggregation mismatches, missing date filters, ungrouped projections, 1-to-many join fan-out, and `= NULL` bugs without claiming formal mathematical equivalence.
 
 Full methodology, formulas, and CLI/`Makefile` commands: [docs/EVALUATION.md](docs/EVALUATION.md).
 

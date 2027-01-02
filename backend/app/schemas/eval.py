@@ -11,9 +11,9 @@ class EvalRunCreateRequest(BaseModel):
 
     workspace_id: str = Field(..., min_length=1)
     name: str = Field(default="eval_run", min_length=1, max_length=120)
-    dataset: Literal["demo_shop", "bird_dev", "spider_dev"] = "demo_shop"
+    dataset: str = Field(default="demo_shop", min_length=1, max_length=80)
     config_key: Literal["A", "B", "C", "D", "E", "F"] = "F"
-    split: Literal["dev", "calibration", "test"] | None = None
+    split: str | None = None
 
 
 class EvalRunResponse(BaseModel):

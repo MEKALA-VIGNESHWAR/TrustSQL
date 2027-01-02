@@ -29,11 +29,10 @@ if str(ROOT_DIR) not in sys.path:
 from eval.harness import (  # type: ignore[import-not-found]
     evaluate_dataset_offline,
     evaluate_dataset_with_pipeline,
-    load_benchmark_dataset,
-    load_demo_shop_dataset,
     run_configs_a_to_f,
     write_eval_reports,
 )
+from eval.registry import EvalDatasetError, resolve_dataset  # type: ignore[import-not-found]
 
 router = APIRouter(prefix="/eval", tags=["eval"])
 _EVAL_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="trustsql-eval")
@@ -106,15 +105,13 @@ def _execute_eval_job(
         db.commit()
 
         try:
-            if dataset == "demo_shop":
-                items = load_demo_shop_dataset(
-                    ROOT_DIR / "eval" / "datasets" / "custom" / "demo_shop_eval.json",
-                    split=split,
-                )
-            else:
-                items = load_benchmark_dataset(
-                    dataset, ROOT_DIR / "eval" / "datasets" / dataset
-                )
+            resolved = resolve_dataset(
+                dataset,
+                split=split,
+                root_dir=ROOT_DIR,
+                require_databases=True,
+            )
+            items = resolved.items
 
             if _has_configured_llm(settings, llm_override):
                 provider = llm_override or build_llm_provider(settings)
@@ -188,6 +185,16 @@ def start_eval_run(
 ) -> EvalRunResponse:
     """Start an evaluation run as a persisted background job."""
     _require_workspace(db, payload.workspace_id, current_user)
+    try:
+        resolve_dataset(
+            payload.dataset,
+            split=payload.split,
+            root_dir=ROOT_DIR,
+            require_databases=True,
+        )
+    except EvalDatasetError as exc:
+        raise AppError(code=exc.code, message=exc.message, status_code=400) from exc
+
     if settings.app_env != "test" and not _has_configured_llm(settings, llm_override):
         raise AppError(
             code="EVAL_LLM_NOT_CONFIGURED",

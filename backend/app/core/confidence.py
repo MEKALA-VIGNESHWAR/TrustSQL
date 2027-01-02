@@ -6,7 +6,9 @@ import hashlib
 import json
 import logging
 import math
+import os
 import pickle
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -23,8 +25,14 @@ from app.schemas.ask import AskConfidence, ConfidenceFactor, ConfidenceMode
 logger = logging.getLogger("trustsql.confidence")
 
 CONFIDENCE_MODEL_VERSION = "2026-12-09.v2"
+ARTIFACT_FORMAT_VERSION = "confidence_artifact.v2"
 FEATURE_SCHEMA_VERSION = "v1.8features"
 CONFIDENCE_FEATURE_SCHEMA_VERSION = FEATURE_SCHEMA_VERSION
+
+APPROVED_MODEL_TYPES: frozenset[str] = frozenset(
+    {"logistic_regression_platt", "logistic_regression"}
+)
+APPROVED_CALIBRATION_METHODS: frozenset[str] = frozenset({"sigmoid", "isotonic", "none"})
 
 FEATURE_NAMES: tuple[str, ...] = (
     "candidate_agreement_ratio",
@@ -71,11 +79,21 @@ class ConfidenceFeatures:
 
 @dataclass(frozen=True)
 class ConfidenceModelArtifact:
-    """Versioned calibrated confidence model persisted on disk with full split provenance."""
+    """Versioned calibrated confidence model persisted on disk with full split provenance.
+
+    Security trust boundary:
+    Pickle-serialized ConfidenceModelArtifact files MUST only be loaded from trusted,
+    application-controlled server paths (CONFIDENCE_MODEL_PATH). Never pass user-uploaded
+    or untrusted file paths to `load_confidence_model()`.
+    """
 
     version: str
     model_type: str
     estimator: Any
+    artifact_format_version: str = ARTIFACT_FORMAT_VERSION
+    calibration_method: str = "sigmoid"
+    estimator_type: str = "CalibratedClassifierCV"
+    class_labels: tuple[int, int] = (0, 1)
     feature_names: tuple[str, ...] = FEATURE_NAMES
     feature_schema_version: str = FEATURE_SCHEMA_VERSION
     calibration_split: str = "calibration"
@@ -175,25 +193,94 @@ def explain_confidence_factors(features: ConfidenceFeatures) -> list[ConfidenceF
     ]
 
 
-def is_valid_confidence_artifact(artifact: Any) -> bool:
-    """Verify loaded artifact matches expected class, feature schema, and estimator contract."""
+def validate_confidence_artifact(artifact: Any) -> tuple[bool, str]:
+    """Validate structure, versions, feature order, class ordering, metadata, and estimator output contract."""
     if not isinstance(artifact, ConfidenceModelArtifact):
-        return False
+        return False, "Artifact is not a ConfidenceModelArtifact instance."
+    if getattr(artifact, "artifact_format_version", None) != ARTIFACT_FORMAT_VERSION:
+        return (
+            False,
+            f"Unsupported artifact_format_version '{getattr(artifact, 'artifact_format_version', None)}'.",
+        )
+    if not isinstance(artifact.version, str) or not artifact.version.strip():
+        return False, "Missing required model version."
+    if artifact.model_type not in APPROVED_MODEL_TYPES:
+        return False, f"Unsupported model_type '{artifact.model_type}'."
+    if getattr(artifact, "calibration_method", None) not in APPROVED_CALIBRATION_METHODS:
+        return (
+            False,
+            f"Unsupported calibration_method '{getattr(artifact, 'calibration_method', None)}'.",
+        )
     if tuple(artifact.feature_names) != FEATURE_NAMES:
-        return False
-    if getattr(artifact, "feature_schema_version", FEATURE_SCHEMA_VERSION) != FEATURE_SCHEMA_VERSION:
-        return False
-    return artifact.estimator is not None and hasattr(artifact.estimator, "predict_proba")
+        return False, "Feature names or exact feature ordering do not match FEATURE_NAMES."
+    if getattr(artifact, "feature_schema_version", None) != FEATURE_SCHEMA_VERSION:
+        return (
+            False,
+            f"Incompatible feature_schema_version '{getattr(artifact, 'feature_schema_version', None)}'.",
+        )
+    if tuple(getattr(artifact, "class_labels", ())) != (0, 1):
+        return False, f"Invalid class_labels ordering: {getattr(artifact, 'class_labels', None)}."
+
+    cal_split = str(getattr(artifact, "calibration_split", "") or "").strip().lower()
+    if not cal_split or "test" in {s.strip() for s in cal_split.split(",")}:
+        return False, f"Invalid calibration_split metadata '{cal_split}'."
+    if not str(getattr(artifact, "dataset_hash", "") or "").strip():
+        return False, "Missing required dataset_hash provenance."
+    if not str(getattr(artifact, "trained_at_utc", "") or "").strip():
+        return False, "Missing required trained_at_utc provenance."
+    if (
+        artifact.sample_count < 10
+        or artifact.positive_count < 3
+        or artifact.negative_count < 3
+        or (artifact.positive_count + artifact.negative_count) != artifact.sample_count
+    ):
+        return False, "Invalid sample/class count provenance metadata."
+
+    est = artifact.estimator
+    if est is None or not callable(getattr(est, "predict_proba", None)):
+        return False, "Estimator does not implement callable predict_proba()."
+
+    est_classes = getattr(est, "classes_", None)
+    if est_classes is not None:
+        try:
+            cls_tuple = tuple(int(c) for c in est_classes)
+        except Exception:  # noqa: BLE001
+            return False, "Estimator classes_ could not be converted to binary integer labels."
+        if cls_tuple != (0, 1):
+            return False, f"Estimator classes_ ordering must be (0, 1), got {cls_tuple}."
+
+    # Probe estimator probability output shape, finiteness, bounds, and simplex sum
+    try:
+        probe_vec = np.full((1, len(FEATURE_NAMES)), 0.5, dtype=float)
+        probs = np.asarray(est.predict_proba(probe_vec), dtype=float)
+    except Exception as exc:  # noqa: BLE001
+        return False, f"Estimator probe predict_proba failed: {type(exc).__name__}."
+    if probs.ndim != 2 or probs.shape != (1, 2):
+        return False, f"Estimator predict_proba returned invalid shape {probs.shape}; expected (1, 2)."
+    if not bool(np.all(np.isfinite(probs))):
+        return False, "Estimator predict_proba returned non-finite (NaN/Inf) probability."
+    if bool(np.any(probs < -1e-6)) or bool(np.any(probs > 1.0 + 1e-6)):
+        return False, "Estimator predict_proba returned out-of-range probability outside [0, 1]."
+    if abs(float(np.sum(probs[0])) - 1.0) > 1e-2:
+        return False, "Estimator predict_proba probabilities do not sum to 1."
+
+    return True, "ok"
+
+
+def is_valid_confidence_artifact(artifact: Any) -> bool:
+    """Verify loaded artifact satisfies the strict confidence artifact contract."""
+    ok, _ = validate_confidence_artifact(artifact)
+    return ok
 
 
 def load_confidence_model(path: str | Path) -> ConfidenceModelArtifact | None:
-    """Load a versioned confidence model artifact safely; reject corrupt or incompatible files."""
+    """Load a versioned confidence model artifact safely from a trusted server-owned path."""
     model_path = Path(path)
     if not model_path.exists():
         return None
     try:
         with model_path.open("rb") as fh:
-            artifact = pickle.load(fh)  # nosec B301 — local server-owned calibration artifact
+            artifact = pickle.load(fh)  # nosec B301 — trusted server-owned CONFIDENCE_MODEL_PATH only
     except Exception as exc:  # noqa: BLE001
         logger.warning(
             "Rejected corrupt confidence artifact at %s (%s); falling back to heuristic mode.",
@@ -202,23 +289,46 @@ def load_confidence_model(path: str | Path) -> ConfidenceModelArtifact | None:
         )
         return None
 
-    if not is_valid_confidence_artifact(artifact):
+    ok, reason = validate_confidence_artifact(artifact)
+    if not ok:
         logger.warning(
-            "Rejected incompatible confidence artifact at %s; falling back to heuristic mode.",
+            "Rejected incompatible confidence artifact at %s (%s); falling back to heuristic mode.",
             model_path,
+            reason,
         )
         return None
     return artifact
 
 
 def save_confidence_model(artifact: ConfidenceModelArtifact, path: str | Path) -> None:
-    """Persist a validated confidence model artifact to disk."""
-    if not is_valid_confidence_artifact(artifact):
-        raise ValueError("Refused to save invalid ConfidenceModelArtifact.")
+    """Atomically persist a validated confidence model artifact without corrupting any prior file."""
+    ok, reason = validate_confidence_artifact(artifact)
+    if not ok:
+        raise ValueError(f"Refused to save invalid ConfidenceModelArtifact: {reason}")
     model_path = Path(path)
     model_path.parent.mkdir(parents=True, exist_ok=True)
-    with model_path.open("wb") as fh:
-        pickle.dump(artifact, fh)
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb",
+            dir=str(model_path.parent),
+            prefix=".confidence_tmp_",
+            suffix=".pkl",
+            delete=False,
+        ) as fh:
+            tmp_path = Path(fh.name)
+            pickle.dump(artifact, fh)
+            fh.flush()
+            os.fsync(fh.fileno())
+        # Verify the written temporary file passes strict reload validation before replacing destination
+        verified = load_confidence_model(tmp_path)
+        if verified is None:
+            raise ValueError("Newly written confidence artifact failed reload verification.")
+        os.replace(tmp_path, model_path)
+        tmp_path = None
+    finally:
+        if tmp_path is not None and tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
 
 
 def score_confidence(
@@ -414,18 +524,24 @@ def validate_calibration_records(
             )
         if "correct" not in rec:
             raise ValueError(f"Record #{idx} is missing required 'correct' ground-truth label.")
-        lbl = int(bool(rec["correct"]))
+        lbl_raw = rec["correct"]
+        if not isinstance(lbl_raw, (bool, int)) or lbl_raw not in (0, 1, True, False):
+            raise ValueError(f"Record #{idx} has invalid binary 'correct' label: {lbl_raw!r}.")
+        lbl = int(bool(lbl_raw))
         feat_src = rec["features"] if isinstance(rec.get("features"), dict) else rec
-        vec = [
-            _clamp01(float(feat_src.get("candidate_agreement_ratio", 0.0))),
-            _clamp01(float(feat_src.get("validation_checks_passed", 0.0))),
-            _clamp01(float(feat_src.get("semantic_metric_used", 0.0))),
-            _clamp01(float(feat_src.get("assumptions_inverse", 1.0))),
-            _clamp01(float(feat_src.get("retrieval_top_score", 0.0))),
-            _clamp01(float(feat_src.get("repair_loop_used", 0.0))),
-            _clamp01(float(feat_src.get("sanity_flags_penalty", 0.0))),
-            _clamp01(float(feat_src.get("verified_example_similarity", 0.0))),
-        ]
+        vec: list[float] = []
+        for fname in FEATURE_NAMES:
+            if fname not in feat_src or feat_src[fname] is None:
+                raise ValueError(f"Record #{idx} is missing required feature '{fname}'.")
+            try:
+                fval = float(feat_src[fname])
+            except (TypeError, ValueError) as exc:
+                raise ValueError(f"Record #{idx} has non-numeric feature '{fname}'.") from exc
+            if not math.isfinite(fval) or fval < 0.0 or fval > 1.0:
+                raise ValueError(
+                    f"Record #{idx} feature '{fname}'={fval} is outside valid [0, 1] range."
+                )
+            vec.append(fval)
         rows.append(vec)
         labels.append(lbl)
 
@@ -562,14 +678,22 @@ def train_platt_confidence_artifact(
         cv=inner_cv,
     )
     platt.fit(x_matrix, y_labels)
+    resolved_hash = dataset_hash.strip() or hashlib.sha256(
+        np.ascontiguousarray(x_matrix, dtype=float).tobytes()
+        + np.ascontiguousarray(y_labels, dtype=int).tobytes()
+    ).hexdigest()
     return ConfidenceModelArtifact(
         version=CONFIDENCE_MODEL_VERSION,
         model_type="logistic_regression_platt",
         estimator=platt,
+        artifact_format_version=ARTIFACT_FORMAT_VERSION,
+        calibration_method="sigmoid",
+        estimator_type=type(platt).__name__,
+        class_labels=(0, 1),
         feature_names=FEATURE_NAMES,
         feature_schema_version=FEATURE_SCHEMA_VERSION,
         calibration_split=calibration_split,
-        dataset_hash=dataset_hash,
+        dataset_hash=resolved_hash,
         trained_at_utc=datetime.now(UTC).isoformat(),
         sample_count=len(y_labels),
         positive_count=pos_count,

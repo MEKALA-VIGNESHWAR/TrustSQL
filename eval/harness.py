@@ -34,6 +34,14 @@ from eval.ablation import ABLATION_CONFIGS, get_ablation_config
 from eval.adversarial import run_adversarial_eval
 from eval.calibration import plot_ablation_chart, plot_reliability_diagram
 from eval.metrics import EvalCaseOutcome, results_match, summarize_outcomes
+from eval.registry import (
+    DATASET_REGISTRY,
+    DatasetSpec,
+    EvalDatasetError,
+    ResolvedDataset,
+    resolve_benchmark_db_path,
+    resolve_dataset,
+)
 
 _WS_RE = re.compile(r"\s+")
 _QUOTED_RE = re.compile(r"'[^']*'|\"[^\"]*\"")
@@ -80,7 +88,7 @@ _STOPWORDS = frozenset(
 
 @dataclass(frozen=True)
 class EvalItem:
-    """Single benchmark question/SQL item with optional grouping metadata."""
+    """Single benchmark question/SQL item with database routing and grouping metadata."""
 
     id: str
     dataset: str
@@ -88,6 +96,7 @@ class EvalItem:
     split: str
     question: str
     gold_sql: str
+    db_id: str = ""
     db_path: str = ""
     sub_category: str = ""
     group_id: str = ""
@@ -477,24 +486,63 @@ def load_benchmark_dataset(
     raw = json.loads(json_path.read_text(encoding="utf-8"))
     items: list[EvalItem] = []
     for idx, row in enumerate(raw):
-        db_id = str(row.get("db_id", ""))
-        sql = str(row.get("SQL") or row.get("query") or "")
-        db_file = base_dir / "dev_databases" / db_id / f"{db_id}.sqlite"
-        if not db_file.exists():
-            db_file = base_dir / "database" / db_id / f"{db_id}.sqlite"
+        db_id = str(row.get("db_id", "")).strip()
+        sql = str(row.get("SQL") or row.get("query") or row.get("gold_sql") or "")
+        db_file = resolve_benchmark_db_path(base_dir, db_id)
         items.append(
             EvalItem(
-                id=str(row.get("question_id", f"{dataset_name}_{idx:04d}")),
+                id=str(row.get("question_id") or row.get("id") or f"{dataset_name}_{idx:04d}"),
                 dataset=dataset_name,
-                category="clear",
-                split="dev",
+                category=str(row.get("category", "clear")),
+                split=str(row.get("split", "dev")),
                 question=str(row.get("question", "")),
                 gold_sql=sql,
-                db_path=str(db_file) if db_file.exists() else "",
+                db_id=db_id,
+                db_path=str(db_file) if db_file is not None else "",
                 sql_family=classify_sql_family(sql),
             )
         )
     return items
+
+
+def _resolve_item_db_path(
+    item: EvalItem,
+    *,
+    sqlite_db_path: Path | None,
+    tmp_dir: Path,
+    demo_seed_cache: dict[str, Path],
+) -> Path:
+    """Resolve the exact SQLite database file for `item`, refusing silent demo_shop fallbacks."""
+    if item.db_path:
+        p = Path(item.db_path)
+        if not p.exists() or not p.is_file():
+            raise EvalDatasetError(
+                "MISSING_DATABASE",
+                f"Evaluation item '{item.id}' (dataset='{item.dataset}', db_id='{item.db_id}') "
+                f"references missing database '{p}'. Refusing to fall back to demo_shop.",
+            )
+        return p.resolve()
+
+    if sqlite_db_path is not None:
+        if not sqlite_db_path.exists() or not sqlite_db_path.is_file():
+            raise EvalDatasetError(
+                "MISSING_DATABASE",
+                f"Configured sqlite_db_path '{sqlite_db_path}' does not exist.",
+            )
+        return sqlite_db_path.resolve()
+
+    if item.dataset == "demo_shop":
+        if "demo_shop" not in demo_seed_cache:
+            demo_seed_cache["demo_shop"] = seed_demo_shop_sqlite(
+                tmp_dir / "eval_demo_shop.sqlite", num_orders=250, seed=42
+            )
+        return demo_seed_cache["demo_shop"].resolve()
+
+    raise EvalDatasetError(
+        "MISSING_DATABASE",
+        f"Evaluation item '{item.id}' (dataset='{item.dataset}', db_id='{item.db_id}') "
+        "has no resolved database path. Refusing to fall back to demo_shop.",
+    )
 
 
 def evaluate_dataset_offline(
@@ -845,12 +893,6 @@ def evaluate_dataset_with_pipeline(
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         tmp_dir = Path(tmp)
-        target_db = (
-            sqlite_db_path
-            if (sqlite_db_path is not None and sqlite_db_path.exists())
-            else seed_demo_shop_sqlite(tmp_dir / "eval_demo_shop.sqlite", num_orders=250, seed=42)
-        )
-        target_dsn = f"sqlite+pysqlite:///{target_db.as_posix()}"
         eval_app_db = tmp_dir / "eval_app.sqlite"
         eval_app_url = f"sqlite+pysqlite:///{eval_app_db.as_posix()}"
         Base.metadata.create_all(bind=get_engine(eval_app_url))
@@ -873,13 +915,12 @@ def evaluate_dataset_with_pipeline(
             }
         )
 
-        gold_adapter = SqliteAdapter(target_dsn, readonly_mode=True)
-        gold_adapter.connect()
+        demo_seed_cache: dict[str, Path] = {}
+        db_contexts: dict[str, tuple[str, SqliteAdapter]] = {}
+        databases_seen: set[str] = set()
+
+        factory = get_session_factory(eval_app_url)
         try:
-            schema_hash, tables, rels, _, _, _ = profile_source(
-                gold_adapter, include_samples=False
-            )
-            factory = get_session_factory(eval_app_url)
             with factory() as db:
                 user = User(
                     email="eval-runner@trustsql.local",
@@ -890,31 +931,54 @@ def evaluate_dataset_with_pipeline(
                 db.flush()
                 ws = Workspace(name="Eval Workspace", owner_id=user.id)
                 db.add(ws)
-                db.flush()
-                src = DataSource(
-                    workspace_id=ws.id,
-                    catalog_id="eval_target",
-                    name="Eval Target",
-                    dialect="sqlite",
-                    encrypted_dsn=encrypt_secret(target_dsn, enc_key),
-                    status="verified",
-                    schema_hash=schema_hash,
-                )
-                db.add(src)
-                db.flush()
-                meta = SchemaMetadata(
-                    workspace_id=ws.id,
-                    source_id=src.id,
-                    schema_hash=schema_hash,
-                    send_sample_values=False,
-                    tables_json=json.dumps([t.model_dump() for t in tables]),
-                    relationships_json=json.dumps([r.model_dump() for r in rels]),
-                    entity_drafts_json="[]",
-                )
-                db.add(meta)
                 db.commit()
 
+                def _get_case_context(item: EvalItem) -> tuple[str, SqliteAdapter]:
+                    resolved_path = _resolve_item_db_path(
+                        item,
+                        sqlite_db_path=sqlite_db_path,
+                        tmp_dir=tmp_dir,
+                        demo_seed_cache=demo_seed_cache,
+                    )
+                    cache_key = str(resolved_path)
+                    if cache_key in db_contexts:
+                        return db_contexts[cache_key]
+
+                    target_dsn = f"sqlite+pysqlite:///{resolved_path.as_posix()}"
+                    case_adapter = SqliteAdapter(target_dsn, readonly_mode=True)
+                    case_adapter.connect()
+                    schema_hash, tables, rels, _, _, _ = profile_source(
+                        case_adapter, include_samples=False
+                    )
+                    db_label = item.db_id or resolved_path.stem
+                    databases_seen.add(db_label)
+                    src = DataSource(
+                        workspace_id=ws.id,
+                        catalog_id=f"eval_{db_label}",
+                        name=f"Eval Target ({db_label})",
+                        dialect="sqlite",
+                        encrypted_dsn=encrypt_secret(target_dsn, enc_key),
+                        status="verified",
+                        schema_hash=schema_hash,
+                    )
+                    db.add(src)
+                    db.flush()
+                    meta = SchemaMetadata(
+                        workspace_id=ws.id,
+                        source_id=src.id,
+                        schema_hash=schema_hash,
+                        send_sample_values=False,
+                        tables_json=json.dumps([t.model_dump() for t in tables]),
+                        relationships_json=json.dumps([r.model_dump() for r in rels]),
+                        entity_drafts_json="[]",
+                    )
+                    db.add(meta)
+                    db.commit()
+                    db_contexts[cache_key] = (src.id, case_adapter)
+                    return src.id, case_adapter
+
                 for item in items:
+                    src_id, gold_adapter = _get_case_context(item)
                     t0 = time.perf_counter()
                     try:
                         resp = asyncio.run(
@@ -922,7 +986,7 @@ def evaluate_dataset_with_pipeline(
                                 db,
                                 settings=eval_settings,
                                 workspace_id=ws.id,
-                                source_id=src.id,
+                                source_id=src_id,
                                 question=item.question,
                                 llm_provider=llm_provider,
                             )
@@ -1167,7 +1231,8 @@ def evaluate_dataset_with_pipeline(
                             )
                         )
         finally:
-            gold_adapter.close()
+            for _, adp in db_contexts.values():
+                adp.close()
 
     completed_utc = datetime.now(UTC)
     splits_seen = sorted({i.split for i in items})
@@ -1181,6 +1246,7 @@ def evaluate_dataset_with_pipeline(
         "benchmark_version": "1.0.0",
         "dataset_sha256": compute_items_sha256(items),
         "split": ",".join(splits_seen) if splits_seen else "none",
+        "databases_evaluated": sorted(databases_seen),
         "total_questions": len(items),
         "attempted_questions": len(outcomes),
         "completed_questions": sum(1 for o in outcomes if o.status != "error"),
@@ -1232,10 +1298,19 @@ def run_controlled_ablation_with_pipeline(
     all_outcomes: dict[str, list[EvalCaseOutcome]] = {}
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
-        shared_db = (
+        needs_demo_seed = (
+            sqlite_db_path is None
+            and bool(items)
+            and all(i.dataset == "demo_shop" and not i.db_path for i in items)
+        )
+        shared_db: Path | None = (
             sqlite_db_path
-            if (sqlite_db_path is not None and sqlite_db_path.exists())
-            else seed_demo_shop_sqlite(Path(tmp) / "shared_ablation.sqlite", num_orders=250, seed=42)
+            if sqlite_db_path is not None
+            else (
+                seed_demo_shop_sqlite(Path(tmp) / "shared_ablation.sqlite", num_orders=250, seed=42)
+                if needs_demo_seed
+                else None
+            )
         )
         for key in configs:
             s_i, o_i = evaluate_dataset_with_pipeline(
@@ -1338,7 +1413,11 @@ def run_configs_a_to_f(
 
 
 __all__ = [
+    "DATASET_REGISTRY",
+    "DatasetSpec",
+    "EvalDatasetError",
     "EvalItem",
+    "ResolvedDataset",
     "audit_split_leakage",
     "check_no_split_leakage",
     "classify_sql_family",
@@ -1351,6 +1430,8 @@ __all__ = [
     "load_benchmark_dataset",
     "load_demo_shop_dataset",
     "normalize_eval_text",
+    "resolve_benchmark_db_path",
+    "resolve_dataset",
     "run_adversarial_eval",
     "run_configs_a_to_f",
     "run_controlled_ablation_with_pipeline",
@@ -1359,7 +1440,8 @@ __all__ = [
 ]
 
 
-if __name__ == "__main__":
+def run_cli(argv: list[str] | None = None) -> int:
+    """CLI entry point for dataset validation, fake integration runs, live eval, and A-F ablations."""
     import argparse
     import sys
 
@@ -1374,33 +1456,57 @@ if __name__ == "__main__":
         help="Execution mode: live pipeline, controlled A-F ablation, fake integration test, or dataset validate.",
     )
     parser.add_argument("--dataset", default="demo_shop")
-    parser.add_argument("--split", default="test")
+    parser.add_argument("--split", default=None)
     parser.add_argument("--config", default="F")
+    parser.add_argument("--run-name", default="")
     parser.add_argument("--limit", type=int, default=0)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     root_dir = Path(__file__).resolve().parents[1]
-    ds_path = root_dir / "eval" / "datasets" / "custom" / "demo_shop_eval.json"
-    all_items = load_demo_shop_dataset(ds_path)
 
     if args.mode == "validate":
-        leak_audit = audit_split_leakage(all_items)
+        try:
+            resolved_all = resolve_dataset(
+                args.dataset,
+                split=args.split,
+                root_dir=root_dir,
+                require_databases=False,
+            )
+        except EvalDatasetError as exc:
+            sys.stderr.write(f"ERROR [{exc.code}]: {exc.message}\n")
+            return 2
+
+        leak_audit = audit_split_leakage(resolved_all.items)
         total_leaks = sum(len(v) for v in leak_audit.values())
         print(
             json.dumps(
                 {
-                    "dataset": args.dataset,
-                    "total_items": len(all_items),
-                    "dataset_sha256": compute_items_sha256(all_items),
+                    "dataset": resolved_all.dataset_name,
+                    "split": resolved_all.split or "all",
+                    "dataset_path": str(resolved_all.dataset_path),
+                    "total_items": len(resolved_all.items),
+                    "dataset_sha256": compute_items_sha256(resolved_all.items),
                     "total_leaks": total_leaks,
                     "leak_audit": leak_audit,
                 },
                 indent=2,
             )
         )
-        sys.exit(0 if total_leaks == 0 else 1)
+        return 0 if total_leaks == 0 else 1
 
-    eval_items = load_demo_shop_dataset(ds_path, split=args.split)
+    effective_split = args.split or ("test" if args.dataset == "demo_shop" else "dev")
+    try:
+        resolved = resolve_dataset(
+            args.dataset,
+            split=effective_split,
+            root_dir=root_dir,
+            require_databases=True,
+        )
+    except EvalDatasetError as exc:
+        sys.stderr.write(f"ERROR [{exc.code}]: {exc.message}\n")
+        return 2
+
+    eval_items = resolved.items
     if args.limit > 0:
         eval_items = eval_items[: args.limit]
 
@@ -1423,7 +1529,7 @@ if __name__ == "__main__":
                 "(set LLM_PROVIDER + LLM_API_KEY / GEMINI_API_KEY / OPENAI_API_KEY, or LLM_PROVIDER=ollama). "
                 "Refusing to run fake or reference SQL as a live benchmark.\n"
             )
-            sys.exit(2)
+            return 2
         prov = build_llm_provider(cfg_settings)
 
     if args.mode == "ablation":
@@ -1432,9 +1538,10 @@ if __name__ == "__main__":
             llm_provider=prov,
             settings=cfg_settings,
         )
+        run_tag = args.run_name or f"cli_ablation_{effective_split}"
         paths = write_eval_reports(
-            run_name=f"cli_ablation_{args.split}",
-            dataset=args.dataset,
+            run_name=run_tag,
+            dataset=resolved.dataset_name,
             summary=abl_summaries["F"],
             outcomes=abl_outcomes["F"],
             ablation_summaries=abl_summaries,
@@ -1448,12 +1555,19 @@ if __name__ == "__main__":
             settings=cfg_settings,
             config_key=args.config,
         )
-        run_tag = f"cli_{args.mode}_{args.config}_{args.split}"
+        run_tag = args.run_name or f"cli_{args.mode}_{args.config}_{effective_split}"
         paths = write_eval_reports(
             run_name=run_tag,
-            dataset=args.dataset,
+            dataset=resolved.dataset_name,
             summary=res_summary,
             outcomes=res_outcomes,
             reports_dir=root_dir / "eval" / "reports",
         )
         print(json.dumps({"summary": res_summary, "report_paths": paths}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    import sys as _sys
+
+    _sys.exit(run_cli())

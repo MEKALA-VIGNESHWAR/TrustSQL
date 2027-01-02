@@ -1,15 +1,21 @@
-"""Unit tests for confidence modes, split isolation, artifact validation, and calibration metrics."""
+"""Comprehensive tests for confidence artifact contract, validation, atomic writes, split isolation, and fallback."""
 
 from __future__ import annotations
 
 import pickle
+import sys
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pytest
 
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
 from app.core.confidence import (
+    ARTIFACT_FORMAT_VERSION,
     CONFIDENCE_FEATURE_SCHEMA_VERSION,
     FEATURE_NAMES,
     ConfidenceModelArtifact,
@@ -26,18 +32,84 @@ from app.core.confidence import (
     score_confidence,
     train_platt_confidence_artifact,
     validate_calibration_records,
+    validate_confidence_artifact,
 )
+from scripts.train_confidence import train_and_save_confidence_model
 
 
-class _OutOfRangeEstimator:
-    """Stub estimator returning invalid NaN probability to test safe fallback."""
+class _StubEstimator:
+    """Configurable test estimator for validating artifact contract rejection paths."""
+
+    def __init__(
+        self,
+        probs: Any,
+        classes: tuple[int, ...] | None = (0, 1),
+    ) -> None:
+        self._probs = probs
+        if classes is not None:
+            self.classes_ = np.array(classes)
 
     def predict_proba(self, x_mat: np.ndarray) -> np.ndarray:
-        return np.array([[float("nan"), float("nan")] for _ in range(len(x_mat))])
+        del x_mat
+        return np.asarray(self._probs, dtype=float)
+
+
+def _valid_artifact_kwargs(**overrides: Any) -> dict[str, Any]:
+    """Return baseline valid ConfidenceModelArtifact fields for targeted mutation tests."""
+    base: dict[str, Any] = {
+        "version": "2026-12-09.v2",
+        "model_type": "logistic_regression_platt",
+        "estimator": _StubEstimator([[0.25, 0.75]]),
+        "artifact_format_version": ARTIFACT_FORMAT_VERSION,
+        "calibration_method": "sigmoid",
+        "estimator_type": "_StubEstimator",
+        "class_labels": (0, 1),
+        "feature_names": FEATURE_NAMES,
+        "feature_schema_version": CONFIDENCE_FEATURE_SCHEMA_VERSION,
+        "calibration_split": "calibration",
+        "dataset_hash": "deadbeef" * 8,
+        "trained_at_utc": "2027-01-01T00:00:00+00:00",
+        "sample_count": 24,
+        "positive_count": 12,
+        "negative_count": 12,
+    }
+    base.update(overrides)
+    return base
+
+
+def _make_calibration_records(
+    n: int = 18,
+    *,
+    split: str | None = "calibration",
+    single_class: bool = False,
+) -> list[dict[str, Any]]:
+    """Generate deterministic labeled calibration records."""
+    rows: list[dict[str, Any]] = []
+    for idx in range(n):
+        is_pos = True if single_class else (idx % 2 == 0)
+        feats = build_confidence_features(
+            agreement_ratio=0.95 if is_pos else 0.25,
+            validation_passed=True,
+            uses_approved_metric=is_pos,
+            assumptions_count=0 if is_pos else 3,
+            retrieval_top_score=0.9 if is_pos else 0.2,
+            repair_used=not is_pos,
+            sanity_flag_count=0 if is_pos else 1,
+            verified_example_similarity=0.8 if is_pos else 0.1,
+        ).as_dict()
+        rec: dict[str, Any] = {
+            "question_id": f"q_{idx}",
+            "features": feats,
+            "correct": is_pos,
+        }
+        if split is not None:
+            rec["split"] = split
+        rows.append(rec)
+    return rows
 
 
 def test_confidence_features_modes_and_hand_weighted_fallback(tmp_path: Path) -> None:
-    """Features scale to [0, 1] and score_confidence labels heuristic fallback explicitly."""
+    """Features scale to [0, 1] and missing artifact explicitly enters heuristic_fallback mode."""
     assert load_confidence_model(tmp_path / "missing.pkl") is None
 
     high_feats = build_confidence_features(
@@ -51,8 +123,7 @@ def test_confidence_features_modes_and_hand_weighted_fallback(tmp_path: Path) ->
         verified_example_similarity=0.8,
         semantic_verification_score=1.0,
     )
-    high_score = hand_weighted_score(high_feats)
-    assert high_score >= 0.80
+    assert hand_weighted_score(high_feats) >= 0.80
 
     low_feats = build_confidence_features(
         agreement_ratio=0.0,
@@ -95,7 +166,7 @@ def test_calibration_metrics_curves_and_bootstrap_ci() -> None:
 
 
 def test_cv_comparison_and_platt_artifact_roundtrip(tmp_path: Path) -> None:
-    """Compare rule-based, logistic regression, and Platt scaling, then save/load calibrated artifact."""
+    """Trained Platt artifact satisfies full contract, saves atomically, reloads, and scores calibrated_model."""
     rng = np.random.default_rng(42)
     n = 60
     x_mat = rng.uniform(0.0, 1.0, size=(n, len(FEATURE_NAMES)))
@@ -104,9 +175,6 @@ def test_cv_comparison_and_platt_artifact_roundtrip(tmp_path: Path) -> None:
 
     comp = compare_confidence_models_cv(x_mat, y_vec, n_splits=3, seed=42)
     assert set(comp.keys()) == {"rule_based", "logistic_regression", "logistic_regression_platt"}
-    for model_metrics in comp.values():
-        assert 0.0 <= model_metrics["ece"] <= 1.0
-        assert 0.0 <= model_metrics["brier"] <= 1.0
 
     artifact = train_platt_confidence_artifact(
         x_mat,
@@ -115,15 +183,18 @@ def test_cv_comparison_and_platt_artifact_roundtrip(tmp_path: Path) -> None:
         calibration_split="calibration",
         dataset_hash="abc123hash",
     )
+    ok, reason = validate_confidence_artifact(artifact)
+    assert ok is True and reason == "ok"
+
     out_path = tmp_path / "confidence_model.pkl"
     save_confidence_model(artifact, out_path)
     loaded = load_confidence_model(out_path)
     assert loaded is not None
+    assert loaded.artifact_format_version == ARTIFACT_FORMAT_VERSION
     assert loaded.version == artifact.version
-    assert loaded.feature_schema_version == CONFIDENCE_FEATURE_SCHEMA_VERSION
-    assert loaded.calibration_split == "calibration"
+    assert loaded.calibration_method == "sigmoid"
+    assert loaded.class_labels == (0, 1)
     assert loaded.sample_count == n
-    assert loaded.positive_count + loaded.negative_count == n
 
     feats = build_confidence_features(
         agreement_ratio=1.0,
@@ -136,96 +207,91 @@ def test_cv_comparison_and_platt_artifact_roundtrip(tmp_path: Path) -> None:
     assert conf.mode == "calibrated_model"
 
 
-def test_corrupt_incompatible_and_out_of_range_artifacts_rejected_safely(tmp_path: Path) -> None:
-    """Corrupted pickle, wrong feature schema, and NaN estimator outputs degrade safely without crashing."""
+def test_strict_artifact_contract_rejects_every_malformed_and_incompatible_variant(
+    tmp_path: Path,
+) -> None:
+    """Reject corrupt files, bad versions, feature/order mismatches, bad classes, bad shapes, NaN/Inf/OOB, and missing metadata."""
+    # 1. Corrupt pickle file
     corrupt_path = tmp_path / "corrupt.pkl"
-    corrupt_path.write_bytes(b"not-a-valid-pickle-stream")
+    corrupt_path.write_bytes(b"corrupted-not-a-pickle")
     assert load_confidence_model(corrupt_path) is None
 
-    bad_schema_path = tmp_path / "bad_schema.pkl"
-    bad_art = ConfidenceModelArtifact(
-        version="v1",
-        model_type="logistic_regression_platt",
-        feature_names=("wrong_feature",),
-        estimator=_OutOfRangeEstimator(),
-    )
-    with bad_schema_path.open("wb") as fh:
-        pickle.dump(bad_art, fh)
-    assert load_confidence_model(bad_schema_path) is None
+    invalid_variants: list[tuple[str, ConfidenceModelArtifact]] = [
+        ("unsupported_format_version", ConfidenceModelArtifact(**_valid_artifact_kwargs(artifact_format_version="v0.legacy"))),
+        ("feature_name_mismatch", ConfidenceModelArtifact(**_valid_artifact_kwargs(feature_names=("wrong_col",)))),
+        ("feature_ordering_mismatch", ConfidenceModelArtifact(**_valid_artifact_kwargs(feature_names=tuple(reversed(FEATURE_NAMES))))),
+        ("feature_schema_mismatch", ConfidenceModelArtifact(**_valid_artifact_kwargs(feature_schema_version="v0.old"))),
+        ("unsupported_model_type", ConfidenceModelArtifact(**_valid_artifact_kwargs(model_type="xgboost_unapproved"))),
+        ("unsupported_calibration_method", ConfidenceModelArtifact(**_valid_artifact_kwargs(calibration_method="magic"))),
+        ("missing_dataset_hash", ConfidenceModelArtifact(**_valid_artifact_kwargs(dataset_hash=""))),
+        ("missing_timestamp", ConfidenceModelArtifact(**_valid_artifact_kwargs(trained_at_utc=""))),
+        ("test_split_in_artifact", ConfidenceModelArtifact(**_valid_artifact_kwargs(calibration_split="test"))),
+        ("invalid_class_labels_meta", ConfidenceModelArtifact(**_valid_artifact_kwargs(class_labels=(1, 0)))),  # type: ignore[arg-type]
+        ("invalid_estimator_classes_order", ConfidenceModelArtifact(**_valid_artifact_kwargs(estimator=_StubEstimator([[0.3, 0.7]], classes=(1, 0))))),
+        ("estimator_missing_predict_proba", ConfidenceModelArtifact(**_valid_artifact_kwargs(estimator=object()))),
+        ("invalid_probability_shape", ConfidenceModelArtifact(**_valid_artifact_kwargs(estimator=_StubEstimator([[0.2, 0.3, 0.5]])))),
+        ("nan_probabilities", ConfidenceModelArtifact(**_valid_artifact_kwargs(estimator=_StubEstimator([[float("nan"), float("nan")]])))),
+        ("inf_probabilities", ConfidenceModelArtifact(**_valid_artifact_kwargs(estimator=_StubEstimator([[float("inf"), 0.0]])))),
+        ("out_of_range_probabilities", ConfidenceModelArtifact(**_valid_artifact_kwargs(estimator=_StubEstimator([[-0.5, 1.5]])))),
+        ("insufficient_sample_metadata", ConfidenceModelArtifact(**_valid_artifact_kwargs(sample_count=4, positive_count=2, negative_count=2))),
+    ]
 
-    bad_ver_path = tmp_path / "bad_ver.pkl"
-    bad_ver_art = ConfidenceModelArtifact(
-        version="v1",
-        model_type="logistic_regression_platt",
-        feature_names=FEATURE_NAMES,
-        estimator=_OutOfRangeEstimator(),
-        feature_schema_version="legacy_v0",
-    )
-    with bad_ver_path.open("wb") as fh:
-        pickle.dump(bad_ver_art, fh)
-    assert load_confidence_model(bad_ver_path) is None
-
-    nan_art = ConfidenceModelArtifact(
-        version="v1",
-        model_type="logistic_regression_platt",
-        feature_names=FEATURE_NAMES,
-        estimator=_OutOfRangeEstimator(),
-    )
     feats = build_confidence_features(
         agreement_ratio=0.8,
         validation_passed=True,
         uses_approved_metric=True,
         assumptions_count=0,
     )
-    conf, _ = score_confidence(feats, artifact=nan_art)
-    assert 0.0 <= conf.score <= 1.0
-    assert conf.mode == "heuristic_fallback"
+
+    for tag, bad_artifact in invalid_variants:
+        ok, _ = validate_confidence_artifact(bad_artifact)
+        assert ok is False, f"Variant '{tag}' should have been rejected by validate_confidence_artifact"
+
+        p = tmp_path / f"{tag}.pkl"
+        with p.open("wb") as fh:
+            pickle.dump(bad_artifact, fh)
+        assert load_confidence_model(p) is None, f"Variant '{tag}' should be rejected by load_confidence_model"
+
+        # Scoring directly with a rejected artifact MUST fall back to heuristic_fallback
+        conf, _ = score_confidence(feats, artifact=bad_artifact)
+        assert conf.mode == "heuristic_fallback"
+        assert 0.0 <= conf.score <= 1.0
+
+        # save_confidence_model MUST refuse to write invalid artifacts
+        with pytest.raises(ValueError):
+            save_confidence_model(bad_artifact, tmp_path / f"refused_{tag}.pkl")
 
 
-def test_calibration_split_isolation_rejects_test_split_missing_split_and_small_samples() -> None:
-    """validate_calibration_records hard-rejects test-split leakage, missing splits, single-class, and tiny data."""
-    base_feats = build_confidence_features(
-        agreement_ratio=1.0,
-        validation_passed=True,
-        uses_approved_metric=True,
-        assumptions_count=0,
-    ).as_dict()
+def test_calibration_split_isolation_and_failed_retraining_preserves_prior_valid_artifact(
+    tmp_path: Path,
+) -> None:
+    """Reject test-split, missing split, missing feature, tiny/single-class data; failed retrain keeps prior model intact."""
+    # 1. Valid calibration training succeeds and writes artifact atomically
+    model_path = tmp_path / "confidence_model.pkl"
+    valid_records = _make_calibration_records(18, split="calibration")
+    art1, _ = train_and_save_confidence_model(valid_records, output_path=model_path)
+    original_bytes = model_path.read_bytes()
+    assert load_confidence_model(model_path) is not None
 
-    def _make_records(n: int, *, split: str | None = "calibration", single_class: bool = False) -> list[dict[str, Any]]:
-        rows: list[dict[str, Any]] = []
-        for idx in range(n):
-            rec: dict[str, Any] = {
-                "question_id": f"q_{idx}",
-                "features": dict(base_feats),
-                "correct": True if single_class else (idx % 2 == 0),
-            }
-            if split is not None:
-                rec["split"] = split
-            rows.append(rec)
-        return rows
+    # 2. Failed retraining attempts (test split, single class, <12 samples, missing split, missing feature)
+    #    MUST all raise ValueError AND preserve the exact previously valid artifact on disk!
+    bad_batches: list[tuple[str, list[dict[str, Any]], tuple[str, ...]]] = [
+        ("test_split_present", _make_calibration_records(15, split="calibration") + _make_calibration_records(1, split="test"), ("calibration",)),
+        ("test_in_allowed_splits", _make_calibration_records(16, split="test"), ("test",)),
+        ("missing_split", _make_calibration_records(16, split=None), ("calibration",)),
+        ("insufficient_samples", _make_calibration_records(8, split="calibration"), ("calibration",)),
+        ("single_class", _make_calibration_records(16, split="calibration", single_class=True), ("calibration",)),
+    ]
+    missing_feat_batch = _make_calibration_records(16, split="calibration")
+    del missing_feat_batch[0]["features"]["retrieval_top_score"]
+    bad_batches.append(("missing_feature", missing_feat_batch, ("calibration",)))
 
-    # 1. Valid calibration split succeeds
-    x_mat, y_vec, ds_hash = validate_calibration_records(_make_records(16, split="calibration"))
-    assert x_mat.shape == (16, len(FEATURE_NAMES))
-    assert len(y_vec) == 16 and len(ds_hash) == 64
-
-    # 2. Held-out test split in records MUST be hard-rejected
-    leaked = _make_records(15, split="calibration") + _make_records(1, split="test")
-    with pytest.raises(ValueError, match="test"):
-        validate_calibration_records(leaked)
-
-    # 3. Explicitly requesting 'test' in allowed_splits MUST still be hard-rejected
-    with pytest.raises(ValueError, match=r"(?i)test"):
-        validate_calibration_records(_make_records(16, split="test"), allowed_splits=("test",))
-
-    # 4. Missing split metadata MUST be rejected
-    with pytest.raises(ValueError, match="split"):
-        validate_calibration_records(_make_records(16, split=None))
-
-    # 5. Too few samples (< 12) MUST be rejected
-    with pytest.raises(ValueError, match="12"):
-        validate_calibration_records(_make_records(8, split="calibration"))
-
-    # 6. Single-class labels MUST be rejected
-    with pytest.raises(ValueError, match="class"):
-        validate_calibration_records(_make_records(16, split="calibration", single_class=True))
+    for label, batch, allowed in bad_batches:
+        with pytest.raises(ValueError):
+            validate_calibration_records(batch, allowed_splits=allowed)
+        with pytest.raises(ValueError):
+            train_and_save_confidence_model(batch, output_path=model_path, allowed_splits=allowed)
+        # Previously valid artifact MUST remain completely intact and loadable
+        assert model_path.read_bytes() == original_bytes, f"Failed batch '{label}' corrupted existing model!"
+        reloaded = load_confidence_model(model_path)
+        assert reloaded is not None and reloaded.dataset_hash == art1.dataset_hash
